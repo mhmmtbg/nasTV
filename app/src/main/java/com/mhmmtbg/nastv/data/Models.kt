@@ -39,16 +39,24 @@ data class Movie(
     val originalTitle: String? = null,
     val year: Int? = null,
     val overview: String? = null,
+    val overviewEn: String? = null,
     val tagline: String? = null,
     val poster: String? = null,
     val backdrop: String? = null,
     val logo: String? = null,
     val director: String? = null,
+    val writers: List<String> = emptyList(),
+    val country: String? = null,
+    val awards: String? = null,
+    val released: String? = null,
+    val trailer: String? = null,
+    val tags: List<String> = emptyList(),
     val rating: Double? = null,
     val runtime: Int? = null,
     val genres: List<String> = emptyList(),
     val cast: List<CastMember> = emptyList(),
     val metaTried: Boolean = false,
+    val metaAt: Long = 0,
     val subs: List<SubFile> = emptyList(),
     val localSubs: List<SubFile> = emptyList(),
 ) {
@@ -72,6 +80,7 @@ data class Episode(
     val still: String? = null,
     val airDate: String? = null,
     val runtime: Int? = null,
+    val tags: List<String> = emptyList(),
     val metaTried: Boolean = false,
     val subs: List<SubFile> = emptyList(),
     val localSubs: List<SubFile> = emptyList(),
@@ -100,13 +109,36 @@ data class Show(
     val genres: List<String> = emptyList(),
     val cast: List<CastMember> = emptyList(),
     val status: String? = null,
+    val country: String? = null,
+    val writers: List<String> = emptyList(),
+    val trailer: String? = null,
     val metaTried: Boolean = false,
+    val metaAt: Long = 0,
     val episodes: List<Episode> = emptyList(),
 ) {
     val displayTitle: String get() = title ?: parsedTitle
     val displayYear: Int? get() = year ?: parsedYear
     val addedAt: Long get() = episodes.maxOfOrNull { it.addedAt } ?: 0L
 }
+
+@Serializable
+data class ItemPrefs(
+    val subDelayMs: Long = 0,
+    val subRatio: Double = 1.0,
+    val subFile: String? = null,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
+data class SharedPrefs(
+    val autoSubs: Boolean = true,
+    val saveSubsToNas: Boolean = true,
+    val subScale: Float = 1.0f,
+    val hidePersonal: Boolean = true,
+    val hideUnmatched: Boolean = true,
+    val excludedDirs: List<String> = emptyList(),
+    val updatedAt: Long = 0,
+)
 
 @Serializable
 data class LibraryData(

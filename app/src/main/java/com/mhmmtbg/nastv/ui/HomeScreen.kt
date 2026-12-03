@@ -52,7 +52,7 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
 
 @Composable
 fun ScanCard(scan: ScanState) {
-    if (!scan.running && scan.error == null) return
+    if (!scan.running && scan.error == null && scan.message.isEmpty()) return
     val p = pal
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).background(p.group, R12).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -73,7 +73,7 @@ fun ScanCard(scan: ScanState) {
 fun HomeScreen(nav: NavHostController) {
     val p = pal
     val repo = Services.repo
-    val lib by repo.library.collectAsState()
+    val lib by repo.shown.collectAsState()
     val progress by repo.progress.collectAsState()
     val scan by repo.scanState.collectAsState()
     val settings by Services.settings.flow.collectAsState()

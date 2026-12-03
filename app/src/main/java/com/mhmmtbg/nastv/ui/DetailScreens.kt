@@ -56,7 +56,7 @@ private fun Hero(image: String?, title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TitleBlock(title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?) {
+private fun TitleBlock(title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?, tags: List<String> = emptyList()) {
     val p = pal
     Column(Modifier.padding(horizontal = 20.dp)) {
         Txt(title, Type.title1)
@@ -73,6 +73,27 @@ private fun TitleBlock(title: String, original: String?, year: Int?, runtime: St
                 Spacer(Modifier.width(3.dp))
                 Txt(fmtRating(rating) ?: "", Type.footnote, p.label2)
             }
+        }
+        if (tags.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                tags.filter { it != "1080p" }.forEach { t ->
+                    Box(
+                        Modifier.clip(R6).background(p.fill).padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) { Txt(t, Type.caption2, p.label, maxLines = 1) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoGroup(rows: List<Pair<String, String>>) {
+    if (rows.isEmpty()) return
+    Group("Bilgiler") {
+        rows.forEachIndexed { i, (k, v) ->
+            if (i > 0) RowDivider()
+            ListRow(k, subtitle = v)
         }
     }
 }
@@ -114,6 +135,12 @@ private fun CastShelf(cast: List<CastMember>, director: String?) {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
                         val initials = c.name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }
                         Txt(initials.uppercase(), Type.headline.copy(fontFamily = Serif), p.label2)
+                        if (c.profile != null) {
+                            coil.compose.AsyncImage(
+                                c.profile, c.name, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Txt(c.name, Type.caption, p.label, maxLines = 2, align = TextAlign.Center)
@@ -160,7 +187,7 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
     ) {
         item { Hero(m.backdrop ?: m.poster, m.displayTitle) { nav.popBackStack() } }
         item {
-            TitleBlock(m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null)
+            TitleBlock(m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null, m.tags)
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -184,12 +211,33 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
                         repo.setWatched(m.id, pr?.watched != true)
                     }
                     ActionTile(Ico.Pencil, "Eşleştir") { showMatch = true }
+                    m.trailer?.let { t ->
+                        ActionTile(Ico.Film, "Fragman") {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$t"))
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
         item { GenreChips(m.genres) { nav.openGenre(true, it) } }
         item { Overview(m.overview ?: if (!m.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
         item { CastShelf(m.cast, m.director) }
+        item {
+            InfoGroup(
+                listOfNotNull(
+                    m.director?.let { "Yönetmen" to it },
+                    m.writers.takeIf { it.isNotEmpty() }?.let { "Senaryo" to it.joinToString(", ") },
+                    m.released?.let { "Vizyon" to formatDate(it) },
+                    m.country?.let { "Ülke" to it },
+                    m.awards?.let { "Ödüller" to it },
+                    m.overviewEn?.takeIf { it != m.overview }?.let { "Özet (İngilizce)" to it },
+                ),
+            )
+        }
         item {
             Group("Dosya") {
                 ListRow("Ad", subtitle = m.fileName)
@@ -294,6 +342,15 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
             )
         }
         item { CastShelf(s.cast, null) }
+        item {
+            InfoGroup(
+                listOfNotNull(
+                    s.writers.takeIf { it.isNotEmpty() }?.let { "Yaratıcı" to it.joinToString(", ") },
+                    s.country?.let { "Ülke" to it },
+                    s.status?.let { "Durum" to it },
+                ),
+            )
+        }
         item { Spacer(Modifier.height(12.dp)) }
     }
 

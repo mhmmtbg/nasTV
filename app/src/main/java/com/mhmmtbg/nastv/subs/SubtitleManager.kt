@@ -163,25 +163,38 @@ class SubtitleManager(
     /** Oynatıcıya verilecek yerel, UTF-8 altyazı dosyalarını hazırlar. */
     suspend fun prepareAll(p: Playable): List<PreparedSub> = withContext(Dispatchers.IO) {
         val out = ArrayList<PreparedSub>()
-        val nasCopies = p.localSubs.mapNotNull { it.nasCopy }.toSet()
+        val usedNasCopies = HashSet<String>()
         for (sf in p.localSubs) {
             val f = File(sf.path)
-            if (f.exists()) out += PreparedSub(f, sf.lang, label(sf.lang, "indirildi"), mimeFor(f.name))
+            if (f.exists()) {
+                out += PreparedSub(f, sf.lang, label(sf.lang, "indirildi"), mimeFor(f.name))
+                sf.nasCopy?.let { usedNasCopies += it }
+            } else if (sf.nasCopy != null) {
+                // Başka cihazda indirilmiş: NAS'taki kopyayı kullan
+                runCatching {
+                    out += PreparedSub(cacheSidecar(sf.nasCopy), sf.lang, label(sf.lang, "indirildi"), mimeFor(sf.nasCopy))
+                    usedNasCopies += sf.nasCopy
+                }
+            }
         }
         for (sf in p.sidecars) {
-            if (sf.path in nasCopies) continue
+            if (sf.path in usedNasCopies) continue
             if (NameParser.ext(sf.path) !in NameParser.SUB_EXT) continue
             runCatching {
-                val target = File(sideDir, stableId(sf.path) + "." + NameParser.ext(sf.path))
-                if (!target.exists() || target.length() == 0L) {
-                    val bytes = smb.readAll(sf.path, 6 * 1024 * 1024)
-                    target.writeText(decode(bytes), Charsets.UTF_8)
-                }
-                out += PreparedSub(target, sf.lang, label(sf.lang, "NAS"), mimeFor(target.name))
+                out += PreparedSub(cacheSidecar(sf.path), sf.lang, label(sf.lang, "NAS"), mimeFor(sf.path))
             }
         }
         val defIdx = out.indexOfFirst { it.lang == "tr" }
         out.mapIndexed { i, ps -> ps.copy(isDefault = i == defIdx) }
+    }
+
+    private fun cacheSidecar(rel: String): File {
+        val target = File(sideDir, stableId(rel) + "." + NameParser.ext(rel))
+        if (!target.exists() || target.length() == 0L) {
+            val bytes = smb.readAll(rel, 6 * 1024 * 1024)
+            target.writeText(decode(bytes), Charsets.UTF_8)
+        }
+        return target
     }
 
     private fun label(lang: String, from: String): String {

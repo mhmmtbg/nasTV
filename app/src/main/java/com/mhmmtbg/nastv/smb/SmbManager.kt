@@ -111,6 +111,28 @@ class SmbManager(private val settings: SettingsStore) {
         file(rel, false).openOutputStream().use { it.write(bytes) }
     }
 
+    fun ensureDir(rel: String) {
+        val f = file(rel, true)
+        if (!f.exists()) f.mkdirs()
+    }
+
+    /** Dosya yoksa null; bağlantı hatasında istisna fırlatır. */
+    fun readTextOrNull(rel: String): String? {
+        val f = file(rel, false)
+        if (!f.exists()) return null
+        return f.openInputStream().use { String(it.readBytes(), Charsets.UTF_8) }
+    }
+
+    /** Önce geçici dosyaya yazıp sonra yerine koyar (yarım dosya kalmasın). */
+    fun writeTextAtomic(rel: String, text: String) {
+        val tmp = "$rel.tmp"
+        writeFile(tmp, text.toByteArray(Charsets.UTF_8))
+        val t = file(tmp, false)
+        val target = file(rel, false)
+        if (target.exists()) target.delete()
+        t.renameTo(target)
+    }
+
     /** OpenSubtitles dosya imzası ve boyutu. */
     fun osHash(rel: String): Pair<String, Long> {
         openRandomAccess(rel).use { raf ->

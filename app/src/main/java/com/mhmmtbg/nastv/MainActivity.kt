@@ -31,7 +31,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mhmmtbg.nastv.ui.FoldersScreen
 import com.mhmmtbg.nastv.ui.Glyph
+import com.mhmmtbg.nastv.ui.HiddenScreen
 import com.mhmmtbg.nastv.ui.HomeScreen
 import com.mhmmtbg.nastv.ui.Ico
 import com.mhmmtbg.nastv.ui.LibraryScreen
@@ -62,6 +64,12 @@ class MainActivity : ComponentActivity() {
             }
             NasTvTheme { AppRoot() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Her açılışta NAS ile eşitle ve yeni eklenenleri tara
+        Services.repo.onAppStart()
     }
 }
 
@@ -128,6 +136,8 @@ fun AppRoot() {
                 composable("search") { SearchScreen(nav) }
                 composable("settings") { SettingsScreen(nav) }
                 composable("setup") { SetupScreen(nav) }
+                composable("folders") { FoldersScreen(nav) }
+                composable("hidden") { HiddenScreen(nav) }
                 composable("movie/{id}") { MovieDetailScreen(nav, it.arguments?.getString("id") ?: "") }
                 composable("show/{id}") { ShowDetailScreen(nav, it.arguments?.getString("id") ?: "") }
                 composable("player/{id}") {

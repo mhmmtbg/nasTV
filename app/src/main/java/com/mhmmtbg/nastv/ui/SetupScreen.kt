@@ -125,13 +125,14 @@ fun SetupScreen(nav: NavHostController) {
     BackHandler { back() }
 
     fun finish() {
+        val changed = cur.host != host || cur.share != share || cur.basePath != path.joinToString("/")
+        Services.repo.onConnectionChanged(changed)
         Services.settings.save(
             cur.copy(
                 host = host, hostName = hostName, share = share, basePath = path.joinToString("/"),
                 user = if (guest) "" else user, pass = if (guest) "" else pass, domain = "",
             )
         )
-        Services.smb.base // bağlamı hazırla
         Services.repo.startScan(false)
         nav.navigate("home") { popUpTo("home") { inclusive = true } }
     }

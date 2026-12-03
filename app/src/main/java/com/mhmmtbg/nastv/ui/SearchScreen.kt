@@ -37,7 +37,7 @@ fun normalizeForSearch(s: String): String {
 @Composable
 fun SearchScreen(nav: NavHostController) {
     val p = pal
-    val lib by Services.repo.library.collectAsState()
+    val lib by Services.repo.shown.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
 
     val results = remember(lib, q) {

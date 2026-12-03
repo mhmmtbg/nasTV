@@ -47,7 +47,7 @@ data class GridEntry(
 fun LibraryScreen(nav: NavHostController, movies: Boolean, initialGenre: String?) {
     val p = pal
     val repo = Services.repo
-    val lib by repo.library.collectAsState()
+    val lib by repo.shown.collectAsState()
     val progress by repo.progress.collectAsState()
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var genre by rememberSaveable(initialGenre) { mutableStateOf(initialGenre) }

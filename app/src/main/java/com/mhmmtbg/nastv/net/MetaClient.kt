@@ -147,6 +147,9 @@ class MetaClient(private val http: OkHttpClient) {
 
         fun trGenre(g: String): String = GENRES[g.lowercase().trim()] ?: g
 
+        fun tmdbProfile(path: String): String =
+            if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w185" + (if (path.startsWith("/")) path else "/$path")
+
         fun posterFallback(imdb: String) = "https://images.metahub.space/poster/medium/$imdb/img"
         fun backdropFallback(imdb: String) = "https://images.metahub.space/background/medium/$imdb/img"
 
