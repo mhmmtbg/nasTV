@@ -106,7 +106,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource:$media3")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
 
-    implementation("com.hierynomus:smbj:0.13.0")
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")

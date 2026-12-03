@@ -2,66 +2,76 @@ package com.mhmmtbg.nastv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import com.mhmmtbg.nastv.Services
-import com.mhmmtbg.nastv.data.tmdbImg
 import com.mhmmtbg.nastv.library.ScanState
+import com.mhmmtbg.nastv.openGenre
+import java.util.Calendar
+
+private data class Feature(
+    val id: String,
+    val route: String,
+    val playId: String?,
+    val title: String,
+    val meta: String,
+    val image: String?,
+)
+
+private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+    in 5..11 -> "Günaydın"
+    in 12..17 -> "İyi günler"
+    in 18..22 -> "İyi akşamlar"
+    else -> "İyi geceler"
+}
 
 @Composable
-fun ScanBanner(scan: ScanState) {
-    if (!scan.running && scan.error == null && scan.message.isEmpty()) return
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            .background(Surface1, CardShape).padding(12.dp),
-    ) {
-        val text = scan.error ?: scan.message
-        Text(text, style = MaterialTheme.typography.bodySmall, color = if (scan.error != null) Color(0xFFFF8A80) else Muted)
-        if (scan.running) {
-            if (scan.total > 0) {
-                LinearProgressIndicator(
-                    progress = { scan.done.toFloat() / scan.total },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    color = Accent, trackColor = Surface2, gapSize = 0.dp, drawStopIndicator = {},
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    color = Accent, trackColor = Surface2,
-                )
+fun ScanCard(scan: ScanState) {
+    if (!scan.running && scan.error == null) return
+    val p = pal
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).background(p.group, R12).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (scan.running) {
+                Spinner(size = 16.dp)
+                Spacer(Modifier.width(10.dp))
             }
+            Txt(scan.error ?: scan.message, Type.subhead, if (scan.error != null) p.danger else p.label2, modifier = Modifier.weight(1f))
+        }
+        if (scan.running && scan.total > 0) {
+            Spacer(Modifier.height(10.dp))
+            ProgressBar(scan.done.toFloat() / scan.total, height = 4.dp)
         }
     }
 }
 
 @Composable
-fun HomeScreen(nav: NavController) {
+fun HomeScreen(nav: NavHostController) {
+    val p = pal
     val repo = Services.repo
     val lib by repo.library.collectAsState()
     val progress by repo.progress.collectAsState()
@@ -71,112 +81,182 @@ fun HomeScreen(nav: NavController) {
     val cont = remember(lib, progress) { repo.continueWatching(lib, progress) }
     val recentMovies = remember(lib) { lib.movies.sortedByDescending { it.addedAt }.take(20) }
     val recentEpisodes = remember(lib) {
-        lib.shows.flatMap { s -> s.episodes.map { s to it } }
-            .sortedByDescending { it.second.addedAt }.take(20)
+        lib.shows.flatMap { s -> s.episodes.map { s to it } }.sortedByDescending { it.second.addedAt }.take(20)
     }
-    val topMovies = remember(lib) { lib.movies.filter { it.rating != null }.sortedByDescending { it.rating }.take(20) }
     val shows = remember(lib) { lib.shows.sortedByDescending { it.addedAt }.take(20) }
-
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            TopAppBar(
-                title = { Text("nasTV", color = Accent, fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
-                actions = {
-                    IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Filled.Search, "Ara") }
-                    IconButton(onClick = { repo.startScan(false) }, enabled = !scan.running && settings.configured) {
-                        Icon(Icons.Filled.Refresh, "Yeniden tara")
-                    }
-                },
+    val topMovies = remember(lib) { lib.movies.filter { (it.rating ?: 0.0) >= 7.0 }.sortedByDescending { it.rating }.take(20) }
+    val genres = remember(lib) {
+        lib.movies.flatMap { it.genres }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(12)
+    }
+    val features = remember(lib) {
+        val ms = lib.movies.filter { it.backdrop != null }.sortedByDescending { it.addedAt }.take(4).map { m ->
+            Feature(
+                m.id, "movie/${m.id}", m.id, m.displayTitle,
+                listOfNotNull("Film", m.displayYear?.toString(), m.genres.firstOrNull(), fmtRuntime(m.runtime)).joinToString(" · "),
+                m.backdrop,
             )
-        },
-    ) { pad ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(pad),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-        ) {
-            item { ScanBanner(scan) }
+        }
+        val ss = lib.shows.filter { it.backdrop != null }.sortedByDescending { it.addedAt }.take(3).map { s ->
+            Feature(
+                s.id, "show/${s.id}", repo.upNext(s, emptyMap())?.id, s.displayTitle,
+                listOfNotNull("Dizi", s.displayYear?.toString(), s.genres.firstOrNull(), "${s.episodes.size} bölüm").joinToString(" · "),
+                s.backdrop,
+            )
+        }
+        (ms.zip(ss).flatMap { listOf(it.first, it.second) } + ms.drop(ss.size) + ss.drop(ms.size)).take(6)
+    }
 
-            if (!settings.configured) {
-                item {
-                    EmptyState(
-                        "NAS bağlantısı ayarlanmadı",
-                        "Ayarlar'dan NAS adresini (ör. smb://192.168.1.20/plex), kullanıcı adı ve şifreyi gir, sonra kütüphaneyi tara.",
-                        "Ayarlara git",
-                    ) { nav.navigate("settings") }
+    LazyColumn(
+        Modifier.fillMaxSize().background(p.bg),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
+    ) {
+        item {
+            Column {
+                LargeTitle(
+                    greeting(),
+                    subtitle = if (lib.movies.isNotEmpty() || lib.shows.isNotEmpty())
+                        "Kütüphanende ${lib.movies.size} film ve ${lib.shows.size} dizi var" else "nasTV",
+                ) {
+                    if (settings.configured) {
+                        RoundIconButton(Ico.Refresh, onClick = { if (!scan.running) repo.startScan(false) })
+                    }
                 }
-            } else if (lib.movies.isEmpty() && lib.shows.isEmpty() && !scan.running) {
-                item {
-                    EmptyState(
-                        "Kütüphane boş",
-                        "NAS'taki film ve dizileri bulmak için taramayı başlat.",
-                        "Şimdi tara",
-                    ) { repo.startScan(false) }
+                ScanCard(scan)
+            }
+        }
+
+        if (!settings.configured) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(p.group, R16).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
+                        Glyph(Ico.Server, p.accent, 32.dp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Txt("NAS'ını bağlayalım", Type.title2)
+                    Spacer(Modifier.height(6.dp))
+                    Txt(
+                        "Ağındaki NAS'ı otomatik bulup film ve dizilerini getireceğim. Afişler, özetler ve Türkçe altyazılar kendiliğinden gelir; hesap açman gerekmez.",
+                        Type.callout, p.label2, align = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Pill("Ağda NAS ara", icon = Ico.Wifi, modifier = Modifier.fillMaxWidth()) { nav.navigate("setup") }
                 }
             }
+        } else if (lib.movies.isEmpty() && lib.shows.isEmpty() && !scan.running) {
+            item {
+                EmptyState(
+                    "Henüz bir şey yok", "Klasörü taramak için başlat.", Ico.Film, "Şimdi tara",
+                ) { repo.startScan(false) }
+            }
+        }
 
-            if (cont.isNotEmpty()) item {
-                SectionRow("İzlemeye devam et") {
-                    items(cont, key = { it.first.id }) { (p, pr) ->
-                        val img = tmdbImg(p.episode?.still, "w500")
-                            ?: tmdbImg(p.movie?.backdrop ?: p.show?.backdrop, "w780")
-                        val left = fmtTime(pr.duration - pr.position)
-                        LandscapeCard(
-                            title = p.title,
-                            subtitle = (p.episode?.let { "${it.code} · " } ?: "") + "$left kaldı",
-                            imageUrl = img,
-                            progress = pr.fraction,
-                        ) { nav.navigate("player/${p.id}") }
+        if (features.isNotEmpty()) item {
+            val pager = rememberPagerState { features.size }
+            Column {
+                HorizontalPager(
+                    state = pager,
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    pageSpacing = 12.dp,
+                ) { i ->
+                    val f = features[i]
+                    Column(Modifier.fillMaxWidth()) {
+                        Artwork(f.image, f.title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).tap { nav.navigate(f.route) }, R16)
+                        Spacer(Modifier.height(12.dp))
+                        Txt(f.title, Type.title1, maxLines = 1)
+                        Txt(f.meta, Type.footnote, p.label2, maxLines = 1)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val pid = f.playId
+                            if (pid != null) Pill("Oynat", icon = Ico.Play) { nav.navigate("player/$pid") }
+                            Pill("Ayrıntılar", primary = false) { nav.navigate(f.route) }
+                        }
+                    }
+                }
+                if (features.size > 1) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        repeat(features.size) { i ->
+                            Box(
+                                Modifier.padding(horizontal = 3.dp).size(if (i == pager.currentPage) 7.dp else 6.dp)
+                                    .clip(CircleShape).background(if (i == pager.currentPage) p.label else p.fill2),
+                            )
+                        }
                     }
                 }
             }
+        }
 
-            if (recentMovies.isNotEmpty()) item {
-                SectionRow("Son eklenen filmler", onMore = { nav.navigate("movies") }) {
-                    items(recentMovies, key = { it.id }) { m ->
-                        val pr = progress[m.id]
-                        PosterCard(
-                            m.displayTitle, m.displayYear?.toString(), tmdbImg(m.poster, "w342"),
-                            pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true, width = 118.dp,
-                        ) { nav.navigate("movie/${m.id}") }
+        if (cont.isNotEmpty()) item {
+            Shelf("Kaldığın yerden") {
+                items(cont, key = { it.first.id }) { (pl, pr) ->
+                    WideTile(
+                        title = pl.title,
+                        subtitle = (pl.episode?.let { "${it.code} · " } ?: "") + fmtRemaining(pr.duration - pr.position),
+                        url = pl.episode?.still ?: pl.movie?.backdrop ?: pl.show?.backdrop,
+                        progress = pr.fraction,
+                    ) { nav.navigate("player/${pl.id}") }
+                }
+            }
+        }
+
+        if (recentMovies.isNotEmpty()) item {
+            Shelf("Yeni eklenen filmler", "Tümü", { nav.navigate("movies") }) {
+                items(recentMovies, key = { it.id }) { m ->
+                    val pr = progress[m.id]
+                    PosterTile(
+                        m.displayTitle, m.displayYear?.toString(), m.poster,
+                        pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true, width = 122.dp,
+                    ) { nav.navigate("movie/${m.id}") }
+                }
+            }
+        }
+
+        if (recentEpisodes.isNotEmpty()) item {
+            Shelf("Yeni bölümler", "Tümü", { nav.navigate("shows") }) {
+                items(recentEpisodes, key = { it.second.id }) { (s, e) ->
+                    WideTile(
+                        s.displayTitle, "${e.code} · ${e.displayTitle}", e.still ?: s.backdrop,
+                        progress[e.id]?.takeIf { it.inProgress }?.fraction, width = 240.dp,
+                    ) { nav.navigate("show/${s.id}") }
+                }
+            }
+        }
+
+        if (shows.isNotEmpty()) item {
+            Shelf("Diziler", "Tümü", { nav.navigate("shows") }) {
+                items(shows, key = { it.id }) { s ->
+                    PosterTile(s.displayTitle, "${s.episodes.size} bölüm", s.poster, null, false, width = 122.dp) {
+                        nav.navigate("show/${s.id}")
                     }
                 }
             }
+        }
 
-            if (recentEpisodes.isNotEmpty()) item {
-                SectionRow("Son eklenen bölümler", onMore = { nav.navigate("shows") }) {
-                    items(recentEpisodes, key = { it.second.id }) { (s, e) ->
-                        LandscapeCard(
-                            title = s.displayTitle,
-                            subtitle = "${e.code} · ${e.displayTitle}",
-                            imageUrl = tmdbImg(e.still, "w500") ?: tmdbImg(s.backdrop, "w780"),
-                            progress = progress[e.id]?.takeIf { it.inProgress }?.fraction,
-                            width = 220.dp,
-                        ) { nav.navigate("show/${s.id}") }
-                    }
+        if (topMovies.isNotEmpty()) item {
+            Shelf("Yüksek puanlılar") {
+                items(topMovies, key = { it.id }) { m ->
+                    PosterTile(
+                        m.displayTitle, fmtRating(m.rating)?.let { "IMDb $it" }, m.poster,
+                        null, progress[m.id]?.watched == true, width = 122.dp,
+                    ) { nav.navigate("movie/${m.id}") }
                 }
             }
+        }
 
-            if (shows.isNotEmpty()) item {
-                SectionRow("Diziler", onMore = { nav.navigate("shows") }) {
-                    items(shows, key = { it.id }) { s ->
-                        PosterCard(
-                            s.displayTitle, "${s.episodes.size} bölüm", tmdbImg(s.poster, "w342"),
-                            null, false, width = 118.dp,
-                        ) { nav.navigate("show/${s.id}") }
-                    }
-                }
-            }
-
-            if (topMovies.isNotEmpty()) item {
-                SectionRow("En yüksek puanlı filmler", onMore = { nav.navigate("movies") }) {
-                    items(topMovies, key = { it.id }) { m ->
-                        PosterCard(
-                            m.displayTitle, fmtRating(m.rating), tmdbImg(m.poster, "w342"),
-                            null, progress[m.id]?.watched == true, width = 118.dp,
-                        ) { nav.navigate("movie/${m.id}") }
+        if (genres.isNotEmpty()) item {
+            Column {
+                SectionHeader("Türler")
+                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(genres) { g ->
+                        Box(
+                            Modifier.width(140.dp).height(64.dp).clip(R12).background(p.group).tap { nav.openGenre(true, g) }
+                                .padding(12.dp),
+                            contentAlignment = Alignment.BottomStart,
+                        ) { Txt(g, Type.headline.copy(fontFamily = Serif), maxLines = 1) }
                     }
                 }
             }

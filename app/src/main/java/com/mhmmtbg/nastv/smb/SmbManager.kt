@@ -1,25 +1,23 @@
 package com.mhmmtbg.nastv.smb
 
 import android.net.Uri
-import com.hierynomus.msdtyp.AccessMask
-import com.hierynomus.msfscc.FileAttributes
-import com.hierynomus.mssmb2.SMB2CreateDisposition
-import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.mssmb2.SMBApiException
-import com.hierynomus.smbj.SMBClient
-import com.hierynomus.smbj.SmbConfig
-import com.hierynomus.smbj.auth.AuthenticationContext
-import com.hierynomus.smbj.connection.Connection
-import com.hierynomus.smbj.session.Session
-import com.hierynomus.smbj.share.DiskShare
-import com.hierynomus.smbj.share.File
 import com.mhmmtbg.nastv.data.AppSettings
 import com.mhmmtbg.nastv.data.SettingsStore
+import jcifs.CIFSContext
+import jcifs.config.PropertyConfiguration
+import jcifs.context.BaseContext
+import jcifs.smb.NtlmPasswordAuthenticator
+import jcifs.smb.SmbAuthException
+import jcifs.smb.SmbFile
+import jcifs.smb.SmbRandomAccessFile
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.EnumSet
-import java.util.concurrent.TimeUnit
+import java.util.Properties
 
 data class SmbEntry(
     val name: String,
@@ -29,184 +27,170 @@ data class SmbEntry(
     val modified: Long,
 )
 
-/** NAS'a SMB2/3 ile erişim. Tek bağlantı paylaşılır, koparsa yeniden kurulur. */
+/** Bağlantı bilgisi (kaydedilmemiş ayarlarla da kullanılabilsin diye ayrı). */
+data class SmbLogin(val host: String, val user: String, val pass: String, val domain: String = "") {
+    companion object {
+        fun of(s: AppSettings) = SmbLogin(s.host, s.user, s.pass, s.domain)
+    }
+}
+
+/** NAS'a SMB1/2/3 erişimi (jcifs-ng). */
 class SmbManager(private val settings: SettingsStore) {
 
-    private val client = SMBClient(
-        SmbConfig.builder()
-            .withTimeout(30, TimeUnit.SECONDS)
-            .withSoTimeout(90, TimeUnit.SECONDS)
-            .withMultiProtocolNegotiate(true)
-            .build()
-    )
+    val base: CIFSContext by lazy {
+        val p = Properties()
+        p.setProperty("jcifs.smb.client.minVersion", "SMB1")
+        p.setProperty("jcifs.smb.client.maxVersion", "SMB311")
+        p.setProperty("jcifs.smb.client.responseTimeout", "30000")
+        p.setProperty("jcifs.smb.client.soTimeout", "60000")
+        p.setProperty("jcifs.smb.client.connTimeout", "7000")
+        p.setProperty("jcifs.smb.client.sessionTimeout", "60000")
+        p.setProperty("jcifs.smb.client.dfs.disabled", "true")
+        p.setProperty("jcifs.resolveOrder", "DNS,BCAST")
+        p.setProperty("jcifs.netbios.soTimeout", "1200")
+        p.setProperty("jcifs.netbios.retryCount", "1")
+        BaseContext(PropertyConfiguration(p))
+    }
 
     private val lock = Any()
-    private var conn: Connection? = null
-    private var session: Session? = null
-    private var share: DiskShare? = null
-    private var key: String? = null
+    private var ctxKey: String? = null
+    private var ctx: CIFSContext? = null
 
-    private fun keyOf(s: AppSettings) = listOf(s.host, s.share, s.user, s.pass, s.domain).joinToString("\u0001")
+    fun contextFor(l: SmbLogin): CIFSContext =
+        if (l.user.isBlank()) base.withGuestCrendentials()
+        else base.withCredentials(NtlmPasswordAuthenticator(l.domain.ifBlank { null }, l.user, l.pass))
 
-    private class Opened(val conn: Connection, val session: Session, val share: DiskShare)
+    private fun ctx(): CIFSContext = synchronized(lock) {
+        val l = SmbLogin.of(settings.current)
+        val k = "${l.host}|${l.user}|${l.pass}|${l.domain}"
+        val c = ctx
+        if (c != null && k == ctxKey) return c
+        val n = contextFor(l)
+        ctx = n; ctxKey = k
+        n
+    }
 
-    private fun openFor(s: AppSettings): Opened {
-        if (s.host.isBlank() || s.share.isBlank()) throw IOException("NAS adresi veya paylaşım adı girilmemiş")
-        val (host, port) = splitHostPort(s.host)
-        val c = client.connect(host, port)
-        try {
-            val auth = if (s.user.isBlank()) AuthenticationContext.guest()
-            else AuthenticationContext(s.user, s.pass.toCharArray(), s.domain.ifBlank { null })
-            val ses = c.authenticate(auth)
-            val sh = ses.connectShare(s.share) as? DiskShare
-                ?: throw IOException("'${s.share}' bir dosya paylaşımı değil")
-            return Opened(c, ses, sh)
-        } catch (e: Exception) {
-            runCatching { c.close() }
-            throw e
+    private fun shareUrl(host: String, share: String, rel: String, dir: Boolean): String = buildString {
+        append("smb://").append(host).append('/')
+        if (share.isNotBlank()) append(share.trim('/')).append('/')
+        val r = rel.trim('/')
+        if (r.isNotEmpty()) {
+            append(r)
+            if (dir) append('/')
         }
     }
 
-    private fun share(): DiskShare = synchronized(lock) {
+    private fun file(rel: String, dir: Boolean): SmbFile {
         val s = settings.current
-        val k = keyOf(s)
-        val cur = share
-        if (cur != null && k == key && cur.isConnected && conn?.isConnected == true) return cur
-        resetLocked()
-        val o = openFor(s)
-        conn = o.conn; session = o.session; share = o.share; key = k
-        o.share
+        if (!s.configured) throw IOException("NAS ayarlanmamış")
+        return SmbFile(shareUrl(s.host, s.share, rel, dir), ctx())
     }
 
-    private fun resetLocked() {
-        runCatching { share?.close() }
-        runCatching { session?.close() }
-        runCatching { conn?.close() }
-        share = null; session = null; conn = null; key = null
-    }
-
-    fun reset() = synchronized(lock) { resetLocked() }
-
-    private fun <T> withShare(block: (DiskShare) -> T): T {
-        return try {
-            block(share())
-        } catch (e: SMBApiException) {
-            throw e
-        } catch (e: Exception) {
-            reset()
-            block(share())
-        }
-    }
-
-    fun list(rel: String): List<SmbEntry> = withShare { sh -> listOn(sh, rel) }
-
-    private fun listOn(sh: DiskShare, rel: String): List<SmbEntry> =
-        sh.list(toSmb(rel))
-            .filter { it.fileName != "." && it.fileName != ".." }
-            .map {
-                SmbEntry(
-                    name = it.fileName,
-                    isDir = (it.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L,
-                    size = it.endOfFile,
-                    created = it.creationTime.toEpochMillis(),
-                    modified = it.lastWriteTime.toEpochMillis(),
-                )
-            }
-
-    private fun openReadOn(sh: DiskShare, rel: String): File =
-        sh.openFile(
-            toSmb(rel),
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null,
+    private fun toEntries(files: Array<SmbFile>): List<SmbEntry> = files.map { f ->
+        val dir = f.isDirectory
+        SmbEntry(
+            name = f.name.trimEnd('/'),
+            isDir = dir,
+            size = if (dir) 0L else f.length(),
+            created = runCatching { f.createTime() }.getOrDefault(0L),
+            modified = runCatching { f.lastModified() }.getOrDefault(0L),
         )
+    }.filter { it.name != "." && it.name != ".." }
 
-    fun openRead(rel: String): File = withShare { sh -> openReadOn(sh, rel) }
+    fun list(rel: String): List<SmbEntry> = toEntries(file(rel, true).listFiles())
 
-    fun readAll(rel: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray = withShare { sh ->
-        openReadOn(sh, rel).use { f ->
-            val size = f.fileInformation.standardInformation.endOfFile
-            if (size > maxBytes) throw IOException("Dosya çok büyük: $rel")
-            val buf = ByteArray(size.toInt())
-            val n = readFully(f, buf, 0L, buf.size)
-            if (n == buf.size) buf else buf.copyOf(n)
-        }
+    fun openRandomAccess(rel: String): SmbRandomAccessFile = SmbRandomAccessFile(file(rel, false), "r")
+
+    fun readAll(rel: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray {
+        val f = file(rel, false)
+        if (f.length() > maxBytes) throw IOException("Dosya çok büyük: $rel")
+        return f.openInputStream().use { it.readBytes() }
     }
 
-    fun writeFile(rel: String, bytes: ByteArray) = withShare { sh ->
-        sh.openFile(
-            toSmb(rel),
-            EnumSet.of(AccessMask.GENERIC_WRITE),
-            EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OVERWRITE_IF,
-            null,
-        ).use { f ->
-            f.write(bytes, 0L)
-        }
-        Unit
+    fun writeFile(rel: String, bytes: ByteArray) {
+        file(rel, false).openOutputStream().use { it.write(bytes) }
     }
 
-    /** OpenSubtitles "moviehash" (boyut + ilk ve son 64 KB'ın 64-bit toplamı). */
-    fun osHash(rel: String): String = withShare { sh ->
-        openReadOn(sh, rel).use { f ->
-            val size = f.fileInformation.standardInformation.endOfFile
+    /** OpenSubtitles dosya imzası ve boyutu. */
+    fun osHash(rel: String): Pair<String, Long> {
+        openRandomAccess(rel).use { raf ->
+            val size = raf.length()
             val chunk = 65536
             var hash = size
             val buf = ByteArray(chunk)
             fun sumAt(off: Long) {
                 val len = minOf(chunk.toLong(), size - off).toInt()
                 if (len <= 0) return
-                val n = readFully(f, buf, off, len)
-                val bb = ByteBuffer.wrap(buf, 0, n - n % 8).order(ByteOrder.LITTLE_ENDIAN)
+                raf.seek(off)
+                var total = 0
+                while (total < len) {
+                    val r = raf.read(buf, total, len - total)
+                    if (r <= 0) break
+                    total += r
+                }
+                val bb = ByteBuffer.wrap(buf, 0, total - total % 8).order(ByteOrder.LITTLE_ENDIAN)
                 while (bb.remaining() >= 8) hash += bb.long
             }
             sumAt(0L)
             sumAt(maxOf(0L, size - chunk))
-            "%016x".format(hash)
+            return "%016x".format(hash) to size
         }
     }
 
-    /** Ayarları kaydetmeden önce bağlantıyı dener; kök klasördeki öğeleri döner. */
-    fun test(s: AppSettings): List<SmbEntry> {
-        val o = openFor(s)
-        try {
-            return listOn(o.share, s.basePath)
-        } finally {
-            runCatching { o.share.close() }
-            runCatching { o.session.close() }
-            runCatching { o.conn.close() }
-        }
+    // ---------- Kurulum sihirbazı için (kaydedilmemiş bilgilerle) ----------
+
+    fun listShares(l: SmbLogin): List<String> {
+        val root = SmbFile("smb://${l.host}/", contextFor(l))
+        return root.listFiles()
+            .map { it.name.trimEnd('/') }
+            .filter { it.isNotBlank() && !it.endsWith("$") }
+            .sortedBy { it.lowercase() }
     }
+
+    fun listDirs(l: SmbLogin, share: String, rel: String): List<String> {
+        val f = SmbFile(shareUrl(l.host, share, rel, true), contextFor(l))
+        return f.listFiles()
+            .filter { runCatching { it.isDirectory }.getOrDefault(false) }
+            .map { it.name.trimEnd('/') }
+            .filter { !it.startsWith(".") && !it.startsWith("@") && !it.startsWith("#") && !it.endsWith("$") }
+            .sortedBy { it.lowercase() }
+    }
+
+    fun netbiosName(ip: String): String? = runCatching {
+        base.nameServiceClient.getNbtAllByAddress(ip).firstOrNull()?.hostName
+    }.getOrNull()?.trim()?.takeIf { it.isNotBlank() && it != ip }
 
     companion object {
-        fun toSmb(rel: String): String = rel.trim('/').replace('/', '\\')
-
         fun uriFor(rel: String): Uri =
             Uri.Builder().scheme("smb").authority("nas").path("/" + rel.trim('/')).build()
 
         fun pathFromUri(uri: Uri): String = (uri.path ?: "").trimStart('/')
 
-        fun splitHostPort(h: String): Pair<String, Int> {
-            val t = h.trim()
-            val idx = t.lastIndexOf(':')
-            if (idx > 0) {
-                val p = t.substring(idx + 1).toIntOrNull()
-                if (p != null) return t.substring(0, idx) to p
+        /** Kullanıcıya anlaşılır hata mesajı. */
+        fun friendly(e: Throwable): String {
+            var t: Throwable? = e
+            val chain = ArrayList<Throwable>()
+            while (t != null && chain.size < 8) {
+                chain += t; t = t.cause
             }
-            return t to 445
-        }
-
-        fun readFully(f: File, buf: ByteArray, fileOffset: Long, len: Int): Int {
-            var total = 0
-            while (total < len) {
-                val r = f.read(buf, fileOffset + total, total, len - total)
-                if (r <= 0) break
-                total += r
+            val text = chain.joinToString(" | ") { (it.message ?: "") + " " + it.javaClass.simpleName }
+            return when {
+                chain.any { it is SmbAuthException } || text.contains("LOGON_FAILURE", true) ||
+                    text.contains("Logon failure", true) -> "Kullanıcı adı veya şifre hatalı."
+                text.contains("ACCESS_DENIED", true) || text.contains("Access is denied", true) ->
+                    "Bu klasöre erişim izni yok. NAS'ta kullanıcıya okuma izni verin."
+                text.contains("BAD_NETWORK_NAME", true) -> "Paylaşım bulunamadı."
+                text.contains("OBJECT_NAME_NOT_FOUND", true) || text.contains("OBJECT_PATH_NOT_FOUND", true) ||
+                    text.contains("cannot find", true) -> "Klasör bulunamadı."
+                text.contains("ACCOUNT_DISABLED", true) || text.contains("guest", true) && text.contains("disabled", true) ->
+                    "Misafir girişi kapalı; kullanıcı adı ve şifre ile deneyin."
+                chain.any { it is SocketTimeoutException } || text.contains("timed out", true) || text.contains("timeout", true) ->
+                    "Cihaz yanıt vermedi. Telefon ile NAS aynı Wi-Fi ağında mı?"
+                chain.any { it is ConnectException || it is NoRouteToHostException } || text.contains("Connection refused", true) ->
+                    "Cihaza bağlanılamadı. NAS açık mı ve SMB (dosya paylaşımı) etkin mi?"
+                chain.any { it is UnknownHostException } -> "Adres çözülemedi. IP adresini girmeyi deneyin."
+                else -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             }
-            return total
         }
     }
 }

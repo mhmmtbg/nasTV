@@ -10,14 +10,14 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
-import com.hierynomus.smbj.share.File
+import jcifs.smb.SmbRandomAccessFile
 import com.mhmmtbg.nastv.smb.SmbManager
 
 /** smb://nas/<yol> adreslerini doğrudan NAS'tan, ileri okuma tamponuyla okur. */
 class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
 
     private var uri: Uri? = null
-    private var file: File? = null
+    private var file: SmbRandomAccessFile? = null
     private var position = 0L
     private var bytesRemaining = 0L
     private var fileSize = 0L
@@ -32,12 +32,16 @@ class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
         transferInitializing(dataSpec)
         val path = SmbManager.pathFromUri(dataSpec.uri)
         val f = try {
-            smb.openRead(path)
+            smb.openRandomAccess(path)
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
         }
         file = f
-        fileSize = f.fileInformation.standardInformation.endOfFile
+        fileSize = try {
+            f.length()
+        } catch (e: Exception) {
+            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        }
         position = dataSpec.position
         if (position > fileSize) {
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
@@ -77,7 +81,14 @@ class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
             return
         }
         bufLen = try {
-            SmbManager.readFully(f, buf, position, toRead)
+            f.seek(position)
+            var total = 0
+            while (total < toRead) {
+                val r = f.read(buf, total, toRead - total)
+                if (r <= 0) break
+                total += r
+            }
+            total
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }

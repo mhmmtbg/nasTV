@@ -6,45 +6,20 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class AppSettings(
     val host: String = "",
+    val hostName: String = "",
     val share: String = "",
     val basePath: String = "",
     val user: String = "",
     val pass: String = "",
     val domain: String = "",
-    val tmdbKey: String = "",
-    val osApiKey: String = "",
-    val osUser: String = "",
-    val osPass: String = "",
-    val subdlKey: String = "",
-    val podnapisi: Boolean = true,
     val autoSubs: Boolean = true,
     val saveSubsToNas: Boolean = true,
     val subScale: Float = 1.0f,
 ) {
     val configured: Boolean get() = host.isNotBlank() && share.isNotBlank()
 
-    /** smb://host/share/base biçiminde gösterim. */
-    val smbUrl: String
-        get() = if (host.isBlank()) "" else buildString {
-            append("smb://").append(host)
-            if (share.isNotBlank()) append('/').append(share)
-            if (basePath.isNotBlank()) append('/').append(basePath.trim('/'))
-        }
-
-    companion object {
-        /** "smb://192.168.1.5/Media/Plex", "\\\\nas\\plex" veya "nas/plex" girdisini çözer. */
-        fun parseSmbUrl(input: String): Triple<String, String, String> {
-            var s = input.trim()
-            s = s.replace('\\', '/')
-            s = s.replace(Regex("^(?i)smb:/*"), "")
-            s = s.trim('/')
-            val parts = s.split('/').filter { it.isNotBlank() }
-            val host = parts.getOrElse(0) { "" }
-            val share = parts.getOrElse(1) { "" }
-            val base = parts.drop(2).joinToString("/")
-            return Triple(host, share, base)
-        }
-    }
+    val displayPath: String
+        get() = "/" + listOf(share, basePath).filter { it.isNotBlank() }.joinToString("/")
 }
 
 class SettingsStore(context: Context) {
@@ -57,44 +32,36 @@ class SettingsStore(context: Context) {
 
     private fun load() = AppSettings(
         host = str("host"),
+        hostName = str("hostName"),
         share = str("share"),
         basePath = str("basePath"),
         user = str("user"),
         pass = str("pass"),
         domain = str("domain"),
-        tmdbKey = str("tmdbKey"),
-        osApiKey = str("osApiKey"),
-        osUser = str("osUser"),
-        osPass = str("osPass"),
-        subdlKey = str("subdlKey"),
-        podnapisi = prefs.getBoolean("podnapisi", true),
         autoSubs = prefs.getBoolean("autoSubs", true),
         saveSubsToNas = prefs.getBoolean("saveSubsToNas", true),
         subScale = prefs.getFloat("subScale", 1.0f),
     )
 
     fun save(s: AppSettings) {
-        prefs.edit()
-            .putString("host", s.host.trim())
-            .putString("share", s.share.trim())
-            .putString("basePath", s.basePath.trim().trim('/'))
-            .putString("user", s.user.trim())
-            .putString("pass", s.pass)
-            .putString("domain", s.domain.trim())
-            .putString("tmdbKey", s.tmdbKey.trim())
-            .putString("osApiKey", s.osApiKey.trim())
-            .putString("osUser", s.osUser.trim())
-            .putString("osPass", s.osPass)
-            .putString("subdlKey", s.subdlKey.trim())
-            .putBoolean("podnapisi", s.podnapisi)
-            .putBoolean("autoSubs", s.autoSubs)
-            .putBoolean("saveSubsToNas", s.saveSubsToNas)
-            .putFloat("subScale", s.subScale)
-            .apply()
-        _flow.value = s.copy(
-            host = s.host.trim(), share = s.share.trim(), basePath = s.basePath.trim().trim('/'),
-            user = s.user.trim(), domain = s.domain.trim(), tmdbKey = s.tmdbKey.trim(),
-            osApiKey = s.osApiKey.trim(), osUser = s.osUser.trim(), subdlKey = s.subdlKey.trim(),
+        val c = s.copy(
+            host = s.host.trim(), share = s.share.trim().trim('/'), basePath = s.basePath.trim().trim('/'),
+            user = s.user.trim(), domain = s.domain.trim(),
         )
+        prefs.edit()
+            .putString("host", c.host)
+            .putString("hostName", c.hostName)
+            .putString("share", c.share)
+            .putString("basePath", c.basePath)
+            .putString("user", c.user)
+            .putString("pass", c.pass)
+            .putString("domain", c.domain)
+            .putBoolean("autoSubs", c.autoSubs)
+            .putBoolean("saveSubsToNas", c.saveSubsToNas)
+            .putFloat("subScale", c.subScale)
+            .apply()
+        _flow.value = c
     }
+
+    fun update(block: (AppSettings) -> AppSettings) = save(block(current))
 }

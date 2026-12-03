@@ -1,6 +1,5 @@
 package com.mhmmtbg.nastv.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,22 +9,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,20 +21,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mhmmtbg.nastv.Services
 import com.mhmmtbg.nastv.data.Playable
 import com.mhmmtbg.nastv.data.SubFile
-import com.mhmmtbg.nastv.data.tmdbImg
-import com.mhmmtbg.nastv.net.TmdbHit
+import com.mhmmtbg.nastv.net.MetaHit
 import com.mhmmtbg.nastv.subs.SubSearchOutcome
 import kotlinx.coroutines.launch
 
-/** Kaynaklarda Türkçe altyazı arar, seçileni indirip kütüphaneye işler. */
+/** Açık kaynaklarda Türkçe altyazı arar; seçileni indirip kaydeder. */
 @Composable
-fun SubtitleSearchDialog(playable: Playable, onDismiss: () -> Unit, onLoaded: (SubFile) -> Unit) {
+fun SubtitleSearchSheet(playable: Playable, onDismiss: () -> Unit, onLoaded: (SubFile) -> Unit) {
+    val p = pal
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var outcome by remember { mutableStateOf<SubSearchOutcome?>(null) }
@@ -61,126 +45,105 @@ fun SubtitleSearchDialog(playable: Playable, onDismiss: () -> Unit, onLoaded: (S
         loading = false
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        tonalElevation = 0.dp,
-        title = { Text("Türkçe altyazı ara") },
-        text = {
-            Column {
-                Text(
-                    playable.title + (playable.episode?.let { " · ${it.code}" } ?: ""),
-                    style = MaterialTheme.typography.bodySmall, color = Muted,
-                )
-                Spacer(Modifier.padding(4.dp))
-                when {
-                    loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Aranıyor…")
-                    }
-                    else -> {
-                        val o = outcome
-                        error?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall) }
-                        o?.errors?.forEach { Text(it, color = Color(0xFFFFB74D), style = MaterialTheme.typography.labelSmall) }
-                        if (o == null || o.results.isEmpty()) {
-                            Text("Sonuç bulunamadı.", modifier = Modifier.padding(top = 8.dp))
-                        } else {
-                            LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                                items(o.results, key = { it.key }) { r ->
-                                    Column(
-                                        Modifier.fillMaxWidth()
-                                            .clickable(enabled = downloading == null) {
-                                                downloading = r.key
-                                                error = null
-                                                scope.launch {
-                                                    val res = runCatching { Services.subs.downloadAndApply(playable, r) }
-                                                    downloading = null
-                                                    res.onSuccess { onLoaded(it); onDismiss() }
-                                                        .onFailure { error = "İndirilemedi: ${it.message}" }
-                                                }
-                                            }
-                                            .padding(vertical = 10.dp),
-                                    ) {
-                                        Text(r.release, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        val tags = buildList {
-                                            add(r.provider)
-                                            if (r.hashMatch) add("dosyayla birebir")
-                                            if (r.downloads > 0) add("${r.downloads} indirme")
-                                        }
-                                        Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Muted)
-                                        if (downloading == r.key) {
-                                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp), color = Accent)
+    Sheet("Türkçe altyazı", onDismiss) {
+        Txt(
+            playable.title + (playable.episode?.let { " · ${it.code}" } ?: ""),
+            Type.footnote, p.label2, modifier = Modifier.padding(horizontal = 20.dp), maxLines = 1,
+        )
+        Spacer(Modifier.height8())
+        when {
+            loading -> Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spinner()
+                Spacer(Modifier.width(12.dp))
+                Txt("OpenSubtitles ve Podnapisi'de aranıyor…", Type.callout, p.label2)
+            }
+            else -> {
+                val o = outcome
+                error?.let { Txt(it, Type.footnote, p.danger, modifier = Modifier.padding(horizontal = 20.dp)) }
+                if (o == null || o.results.isEmpty()) {
+                    Txt(
+                        "Türkçe altyazı bulunamadı." + (o?.errors?.takeIf { it.isNotEmpty() }?.joinToString("\n", "\n") ?: ""),
+                        Type.callout, p.label2, modifier = Modifier.padding(20.dp),
+                    )
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        itemsIndexed(o.results, key = { _, r -> r.key }) { i, r ->
+                            if (i > 0) RowDivider(20.dp)
+                            ListRow(
+                                title = r.release,
+                                subtitle = listOfNotNull(r.provider, if (r.hashMatch) "dosyayla birebir" else null)
+                                    .joinToString(" · "),
+                                icon = Ico.Captions,
+                                onClick = {
+                                    if (downloading == null) {
+                                        downloading = r.key
+                                        error = null
+                                        scope.launch {
+                                            val res = runCatching { Services.subs.downloadAndApply(playable, r) }
+                                            downloading = null
+                                            res.onSuccess { onLoaded(it); onDismiss() }
+                                                .onFailure { error = "İndirilemedi: ${it.message}" }
                                         }
                                     }
-                                    HorizontalDivider(color = Surface2)
-                                }
-                            }
+                                },
+                                trailing = { if (downloading == r.key) Spinner(size = 18.dp) },
+                            )
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-    )
+        }
+    }
 }
 
-/** TMDB'de elle arama yapıp doğru eşleşmeyi seçtirir. */
+/** Yanlış eşleşen içerik için elle arama. */
 @Composable
-fun RematchDialog(type: String, initial: String, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+fun RematchSheet(type: String, initial: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val p = pal
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(initial) }
-    var results by remember { mutableStateOf<List<TmdbHit>>(emptyList()) }
+    var results by remember { mutableStateOf<List<MetaHit>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun doSearch() {
         loading = true; error = null
         scope.launch {
-            runCatching { Services.repo.searchTmdb(type, query) }
-                .onSuccess { results = it }
+            runCatching { Services.repo.searchMeta(type, query) }
+                .onSuccess { results = it; if (it.isEmpty()) error = "Sonuç yok" }
                 .onFailure { error = it.message }
             loading = false
         }
     }
-    LaunchedEffect(Unit) { if (Services.tmdb.hasKey()) doSearch() else error = "Önce Ayarlar'a TMDB API anahtarını gir" }
+    LaunchedEffect(Unit) { doSearch() }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        tonalElevation = 0.dp,
-        title = { Text("Eşleşmeyi düzelt") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    label = { Text("Başlık") },
-                    trailingIcon = { IconButton(onClick = { doSearch() }) { Icon(Icons.Filled.Search, "Ara") } },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
-                error?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodySmall) }
-                LazyColumn(Modifier.heightIn(max = 360.dp).padding(top = 8.dp)) {
-                    items(results, key = { it.id }) { h ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onPick(h.id); onDismiss() }.padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.width(44.dp).aspectRatio(2f / 3f)) {
-                                ImageBox(tmdbImg(h.poster, "w92"), "", Modifier.matchParentSizeCompat())
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(h.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                                Text(h.year ?: "", style = MaterialTheme.typography.labelSmall, color = Muted)
-                            }
-                        }
+    Sheet("Doğru eşleşmeyi seç", onDismiss) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(query, { query = it }, "Başlık", Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Pill("Ara", primary = false) { doSearch() }
+        }
+        if (loading) Row(Modifier.padding(20.dp)) { Spinner() }
+        error?.let { Txt(it, Type.footnote, p.label2, modifier = Modifier.padding(20.dp)) }
+        LazyColumn(Modifier.heightIn(max = 420.dp).padding(top = 8.dp)) {
+            itemsIndexed(results, key = { _, h -> h.imdbId }) { i, h ->
+                if (i > 0) RowDivider(76.dp)
+                Row(
+                    Modifier.fillMaxWidth().tap { onPick(h.imdbId); onDismiss() }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(46.dp).aspectRatio(2f / 3f)) {
+                        Artwork(h.poster, "", Modifier.fillMaxWidth().aspectRatio(2f / 3f), R6)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Txt(h.title, Type.body, maxLines = 2)
+                        Txt(listOfNotNull(h.year?.toString(), h.imdbId).joinToString(" · "), Type.caption, p.label2)
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-    )
+        }
+    }
 }
 
-private fun Modifier.matchParentSizeCompat(): Modifier = this.then(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+private fun Modifier.height8(): Modifier = this.then(Modifier.padding(top = 8.dp))

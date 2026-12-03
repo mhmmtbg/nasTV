@@ -1,7 +1,7 @@
 package com.mhmmtbg.nastv.library
 
 import android.content.Context
-import com.hierynomus.mssmb2.SMBApiException
+import jcifs.smb.SmbException
 import com.mhmmtbg.nastv.data.CastMember
 import com.mhmmtbg.nastv.data.Episode
 import com.mhmmtbg.nastv.data.LibraryData
@@ -13,11 +13,10 @@ import com.mhmmtbg.nastv.data.Show
 import com.mhmmtbg.nastv.data.SubFile
 import com.mhmmtbg.nastv.data.stableId
 import com.mhmmtbg.nastv.net.LenientJson
-import com.mhmmtbg.nastv.net.TmdbClient
+import com.mhmmtbg.nastv.net.MetaClient
+import com.mhmmtbg.nastv.net.MetaHit
 import com.mhmmtbg.nastv.net.arr
-import com.mhmmtbg.nastv.net.d
 import com.mhmmtbg.nastv.net.i
-import com.mhmmtbg.nastv.net.obj
 import com.mhmmtbg.nastv.net.objects
 import com.mhmmtbg.nastv.net.s
 import com.mhmmtbg.nastv.smb.SmbManager
@@ -38,6 +37,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,10 +62,10 @@ class LibraryRepository(
     context: Context,
     private val settings: SettingsStore,
     private val smb: SmbManager,
-    private val tmdb: TmdbClient,
+    private val meta: MetaClient,
     private val scope: CoroutineScope,
 ) {
-    private val libFile = File(context.filesDir, "library.json")
+    private val libFile = File(context.filesDir, "library2.json")
     private val progFile = File(context.filesDir, "progress.json")
     private val saveMutex = Mutex()
 
@@ -216,14 +216,13 @@ class LibraryRepository(
             val built = build(found, _library.value, s.basePath)
             _library.value = built
             saveLibrary()
-            if (tmdb.hasKey()) fetchMetadata(forceMeta)
+            fetchMetadata(forceMeta)
             saveLibrary()
             val lib = _library.value
             val eps = lib.shows.sumOf { it.episodes.size }
-            val note = if (!tmdb.hasKey()) " (TMDB anahtarı yok, afişler indirilmedi)" else ""
-            _scan.value = ScanState(false, "${lib.movies.size} film, ${lib.shows.size} dizi ($eps bölüm)$note")
+            _scan.value = ScanState(false, "${lib.movies.size} film, ${lib.shows.size} dizi, $eps bölüm")
         } catch (e: Exception) {
-            _scan.value = ScanState(false, error = "Tarama hatası: ${e.message ?: e.javaClass.simpleName}")
+            _scan.value = ScanState(false, error = "Tarama hatası: ${SmbManager.friendly(e)}")
         }
     }
 
@@ -236,8 +235,8 @@ class LibraryRepository(
             val dir = queue.removeFirst()
             val entries = try {
                 smb.list(dir)
-            } catch (e: SMBApiException) {
-                if (dir == root) throw IOException("'${root.ifEmpty { "/" }}' klasörü açılamadı: ${e.status}")
+            } catch (e: SmbException) {
+                if (dir == root) throw IOException("'${root.ifEmpty { "/" }}' klasörü açılamadı: ${SmbManager.friendly(e)}")
                 continue
             }
             dirs++
@@ -359,97 +358,77 @@ class LibraryRepository(
         })
     }
 
-    private fun castOf(d: JsonObject): List<CastMember> =
-        d.obj("credits")?.arr("cast")?.objects()?.take(15)?.mapNotNull { c ->
-            val name = c.s("name") ?: return@mapNotNull null
-            CastMember(name, c.s("character") ?: "", c.s("profile_path"))
-        } ?: emptyList()
+    private fun strList(d: JsonObject?, key: String): List<String> =
+        d?.arr(key)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf { c -> c.isNotBlank() } }
+            ?: emptyList()
 
-    private fun genresOf(d: JsonObject): List<String> =
-        d.arr("genres")?.objects()?.mapNotNull { it.s("name") } ?: emptyList()
+    private fun findImdb(type: String, title: String, year: Int?): MetaHit? =
+        meta.search(type, title, year).firstOrNull()
 
-    private fun findId(type: String, title: String, year: Int?): Int? {
-        val first = tmdb.search(type, title, year).firstOrNull()?.id
-        if (first != null || year == null) return first
-        return tmdb.search(type, title, null).firstOrNull()?.id
-    }
+    private fun pickOverview(tr: String?, en: String?): String? =
+        if (tr != null && tr.length >= 80) tr else en ?: tr
 
     private fun enrichMovie(m: Movie): Movie {
-        val id = m.tmdbId
-            ?: m.imdbId?.let { im -> tmdb.findByImdb(im)?.takeIf { it.second == "movie" }?.first }
-            ?: findId("movie", m.parsedTitle, m.parsedYear)
-            ?: return m.copy(metaTried = true)
-        val d = tmdb.details("movie", id, "tr-TR", "credits")
-        val en = if (d.s("overview") == null || d.s("poster_path") == null)
-            runCatching { tmdb.details("movie", id, "en-US", null) }.getOrNull() else null
+        val hit = if (m.imdbId == null) findImdb("movie", m.parsedTitle, m.parsedYear) else null
+        val imdb = m.imdbId ?: hit?.imdbId ?: return m.copy(metaTried = true)
+        val d = meta.meta("movie", imdb)
+        val tr = runCatching { meta.turkish(imdb) }.getOrNull()
+        val en = d?.s("name") ?: hit?.title
         return m.copy(
-            tmdbId = id,
-            imdbId = d.s("imdb_id") ?: m.imdbId,
-            title = d.s("title"),
-            originalTitle = d.s("original_title"),
-            year = d.s("release_date")?.take(4)?.toIntOrNull() ?: m.parsedYear,
-            overview = d.s("overview") ?: en?.s("overview"),
-            tagline = d.s("tagline"),
-            poster = d.s("poster_path") ?: en?.s("poster_path"),
-            backdrop = d.s("backdrop_path") ?: en?.s("backdrop_path"),
-            rating = d.d("vote_average")?.takeIf { it > 0 },
-            runtime = d.i("runtime")?.takeIf { it > 0 },
-            genres = genresOf(d),
-            cast = castOf(d),
+            imdbId = imdb,
+            title = tr?.title ?: en ?: m.parsedTitle,
+            originalTitle = en,
+            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: hit?.year ?: m.parsedYear,
+            overview = pickOverview(tr?.overview, d?.s("description")),
+            tagline = null,
+            poster = d?.s("poster") ?: hit?.poster ?: MetaClient.posterFallback(imdb),
+            backdrop = d?.s("background") ?: MetaClient.backdropFallback(imdb),
+            logo = d?.s("logo"),
+            director = strList(d, "director").firstOrNull(),
+            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
+            runtime = MetaClient.runtimeMinutes(d?.s("runtime")),
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
+            cast = strList(d, "cast").take(15).map { CastMember(it) },
             metaTried = true,
         )
     }
 
-    private val placeholder = Regex("""(?i)^(bölüm|episode)\s*\d+$""")
-    private fun isPlaceholder(n: String?) = n == null || placeholder.matches(n.trim())
-
     private fun enrichShow(sh: Show): Show {
-        val id = sh.tmdbId
-            ?: sh.imdbId?.let { im -> tmdb.findByImdb(im)?.takeIf { it.second == "tv" }?.first }
-            ?: findId("tv", sh.parsedTitle, sh.parsedYear)
+        val hit = if (sh.imdbId == null) findImdb("series", sh.parsedTitle, sh.parsedYear) else null
+        val imdb = sh.imdbId ?: hit?.imdbId
             ?: return sh.copy(metaTried = true, episodes = sh.episodes.map { it.copy(metaTried = true) })
-        val d = tmdb.details("tv", id, "tr-TR", "credits,external_ids")
-        val en = if (d.s("overview") == null || d.s("poster_path") == null)
-            runCatching { tmdb.details("tv", id, "en-US", null) }.getOrNull() else null
-
-        val trEps = HashMap<Pair<Int, Int>, JsonObject>()
-        val enEps = HashMap<Pair<Int, Int>, JsonObject>()
-        for (n in sh.episodes.map { it.season }.distinct()) {
-            val so = runCatching { tmdb.season(id, n, "tr-TR") }.getOrNull() ?: continue
-            val list = so.arr("episodes")?.objects() ?: emptyList()
-            list.forEach { e -> e.i("episode_number")?.let { trEps[n to it] = e } }
-            if (list.any { it.s("overview") == null || isPlaceholder(it.s("name")) }) {
-                runCatching { tmdb.season(id, n, "en-US") }.getOrNull()
-                    ?.arr("episodes")?.objects()
-                    ?.forEach { e -> e.i("episode_number")?.let { enEps[n to it] = e } }
-            }
+        val d = meta.meta("series", imdb)
+        val tr = runCatching { meta.turkish(imdb) }.getOrNull()
+        val videos = HashMap<Pair<Int, Int>, JsonObject>()
+        d?.arr("videos")?.objects()?.forEach { v ->
+            val se = v.i("season") ?: return@forEach
+            val ep = v.i("episode") ?: v.i("number") ?: return@forEach
+            videos[se to ep] = v
         }
         val eps = sh.episodes.map { e ->
-            val tr = trEps[e.season to e.episode]
-            val en2 = enEps[e.season to e.episode]
-            if (tr == null && en2 == null) e.copy(metaTried = true)
-            else e.copy(
-                title = tr?.s("name")?.takeUnless { isPlaceholder(it) } ?: en2?.s("name") ?: tr?.s("name"),
-                overview = tr?.s("overview") ?: en2?.s("overview"),
-                still = tr?.s("still_path") ?: en2?.s("still_path"),
-                airDate = tr?.s("air_date") ?: en2?.s("air_date"),
-                runtime = tr?.i("runtime") ?: en2?.i("runtime"),
+            val v = videos[e.season to e.episode] ?: return@map e.copy(metaTried = true)
+            e.copy(
+                title = v.s("name") ?: v.s("title"),
+                overview = v.s("overview") ?: v.s("description"),
+                still = v.s("thumbnail"),
+                airDate = (v.s("released") ?: v.s("firstAired"))?.take(10),
                 metaTried = true,
             )
         }
+        val en = d?.s("name") ?: hit?.title
         return sh.copy(
-            tmdbId = id,
-            imdbId = d.obj("external_ids")?.s("imdb_id") ?: sh.imdbId,
-            title = d.s("name"),
-            originalTitle = d.s("original_name"),
-            year = d.s("first_air_date")?.take(4)?.toIntOrNull() ?: sh.parsedYear,
-            overview = d.s("overview") ?: en?.s("overview"),
-            poster = d.s("poster_path") ?: en?.s("poster_path"),
-            backdrop = d.s("backdrop_path") ?: en?.s("backdrop_path"),
-            rating = d.d("vote_average")?.takeIf { it > 0 },
-            genres = genresOf(d),
-            cast = castOf(d),
-            status = d.s("status"),
+            imdbId = imdb,
+            title = tr?.title ?: en ?: sh.parsedTitle,
+            originalTitle = en,
+            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: hit?.year ?: sh.parsedYear,
+            overview = pickOverview(tr?.overview, d?.s("description")),
+            poster = d?.s("poster") ?: hit?.poster ?: MetaClient.posterFallback(imdb),
+            backdrop = d?.s("background") ?: MetaClient.backdropFallback(imdb),
+            logo = d?.s("logo"),
+            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
+            cast = strList(d, "cast").take(15).map { CastMember(it) },
+            status = d?.s("status"),
             metaTried = true,
             episodes = eps,
         )
@@ -457,19 +436,19 @@ class LibraryRepository(
 
     // ---------- Elle eşleştirme ----------
 
-    suspend fun searchTmdb(type: String, query: String): List<com.mhmmtbg.nastv.net.TmdbHit> =
-        withContext(Dispatchers.IO) { tmdb.search(type, query, null) }
+    suspend fun searchMeta(type: String, query: String): List<MetaHit> =
+        withContext(Dispatchers.IO) { meta.search(type, query, null) }
 
-    suspend fun rematchMovie(id: String, tmdbId: Int) = withContext(Dispatchers.IO) {
+    suspend fun rematchMovie(id: String, imdb: String) = withContext(Dispatchers.IO) {
         val m = _library.value.movies.firstOrNull { it.id == id } ?: return@withContext
-        val upd = enrichMovie(m.copy(tmdbId = tmdbId, imdbId = null))
+        val upd = enrichMovie(m.copy(imdbId = imdb))
         replaceMovie(upd)
         saveLibrary()
     }
 
-    suspend fun rematchShow(id: String, tmdbId: Int) = withContext(Dispatchers.IO) {
+    suspend fun rematchShow(id: String, imdb: String) = withContext(Dispatchers.IO) {
         val sh = _library.value.shows.firstOrNull { it.id == id } ?: return@withContext
-        val upd = enrichShow(sh.copy(tmdbId = tmdbId, imdbId = null))
+        val upd = enrichShow(sh.copy(imdbId = imdb))
         replaceShow(upd)
         saveLibrary()
     }

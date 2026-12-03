@@ -42,6 +42,8 @@ data class Movie(
     val tagline: String? = null,
     val poster: String? = null,
     val backdrop: String? = null,
+    val logo: String? = null,
+    val director: String? = null,
     val rating: Double? = null,
     val runtime: Int? = null,
     val genres: List<String> = emptyList(),
@@ -93,6 +95,7 @@ data class Show(
     val overview: String? = null,
     val poster: String? = null,
     val backdrop: String? = null,
+    val logo: String? = null,
     val rating: Double? = null,
     val genres: List<String> = emptyList(),
     val cast: List<CastMember> = emptyList(),
@@ -144,6 +147,3 @@ fun stableId(s: String): String {
     val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
     return d.take(8).joinToString("") { "%02x".format(it) }
 }
-
-fun tmdbImg(path: String?, size: String): String? =
-    if (path.isNullOrBlank()) null else "https://image.tmdb.org/t/p/$size$path"

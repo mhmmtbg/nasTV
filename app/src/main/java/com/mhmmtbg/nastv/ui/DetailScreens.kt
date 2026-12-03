@@ -2,7 +2,6 @@ package com.mhmmtbg.nastv.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,23 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,82 +34,90 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavController
-import coil.compose.AsyncImage
+import androidx.navigation.NavHostController
 import com.mhmmtbg.nastv.Services
 import com.mhmmtbg.nastv.data.CastMember
 import com.mhmmtbg.nastv.data.Episode
 import com.mhmmtbg.nastv.data.Show
-import com.mhmmtbg.nastv.data.tmdbImg
+import com.mhmmtbg.nastv.openGenre
 import kotlinx.coroutines.launch
 
 @Composable
-private fun DetailHeader(
-    backdrop: String?,
-    poster: String?,
-    title: String,
-    original: String?,
-    meta: String,
-    genres: List<String>,
-    onBack: () -> Unit,
-) {
-    Column {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Surface1)) {
-            if (backdrop != null) {
-                AsyncImage(
-                    model = backdrop, contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.statusBarsPadding().padding(8.dp).background(Color(0x99000000), CircleShape),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = Color.White)
-            }
-        }
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            ImageBox(poster, title, Modifier.width(104.dp).aspectRatio(2f / 3f))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (original != null && original != title) {
-                    Text(original, style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
-                Spacer(Modifier.height(6.dp))
-                if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = Muted)
-                if (genres.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(genres.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
-            }
-        }
+private fun Hero(image: String?, title: String, onBack: () -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+        Artwork(image, title, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
+        TopBackButton(onBack)
     }
 }
 
 @Composable
-private fun CastRow(cast: List<CastMember>) {
-    if (cast.isEmpty()) return
-    Column {
-        Text(
-            "Oyuncular", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+private fun TitleBlock(title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?) {
+    val p = pal
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Txt(title, Type.title1)
+        if (original != null && !original.equals(title, ignoreCase = true)) {
+            Txt(original, Type.subhead, p.label2, maxLines = 1)
+        }
         Spacer(Modifier.height(8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(cast) { c ->
-                Column(Modifier.width(80.dp)) {
-                    ImageBox(tmdbImg(c.profile, "w185"), c.name, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-                    Text(c.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (c.character.isNotBlank()) {
-                        Text(c.character, style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val parts = listOfNotNull(year?.toString(), runtime, extra)
+            Txt(parts.joinToString("  ·  "), Type.footnote, p.label2, maxLines = 1)
+            if (rating != null) {
+                if (parts.isNotEmpty()) Txt("  ·  ", Type.footnote, p.label2)
+                Glyph(Ico.Star, p.accent, 13.dp)
+                Spacer(Modifier.width(3.dp))
+                Txt(fmtRating(rating) ?: "", Type.footnote, p.label2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreChips(genres: List<String>, onClick: (String) -> Unit) {
+    if (genres.isEmpty()) return
+    val p = pal
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(genres) { g ->
+            Box(Modifier.clip(CircleShape).background(p.fill).tap { onClick(g) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Txt(g, Type.footnote, p.label, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Overview(text: String?) {
+    val p = pal
+    var open by remember { mutableStateOf(false) }
+    if (text.isNullOrBlank()) return
+    Column(Modifier.padding(horizontal = 20.dp).tap { open = !open }) {
+        Txt(text, Type.callout, p.label, maxLines = if (open) Int.MAX_VALUE else 5)
+        if (!open && text.length > 260) Txt("Devamı", Type.subhead, p.accent, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun CastShelf(cast: List<CastMember>, director: String?) {
+    if (cast.isEmpty() && director == null) return
+    val p = pal
+    Column {
+        SectionHeader("Oyuncular ve ekip")
+        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val people = (director?.let { listOf(CastMember(it, "Yönetmen")) } ?: emptyList()) + cast
+            items(people) { c ->
+                Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(p.fill), contentAlignment = Alignment.Center) {
+                        val initials = c.name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }
+                        Txt(initials.uppercase(), Type.headline.copy(fontFamily = Serif), p.label2)
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Txt(c.name, Type.caption, p.label, maxLines = 2, align = TextAlign.Center)
+                    if (c.character.isNotBlank()) Txt(c.character, Type.caption2, p.label3, maxLines = 1, align = TextAlign.Center)
                 }
             }
         }
@@ -134,15 +125,18 @@ private fun CastRow(cast: List<CastMember>) {
 }
 
 @Composable
-private fun NotFound(nav: NavController) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") }
-        EmptyState("Bulunamadı", "Bu öğe kütüphanede yok. Yeniden taramayı deneyin.", null) {}
+private fun NotFound(nav: NavHostController) {
+    Box(Modifier.fillMaxSize().background(pal.bg)) {
+        TopBackButton { nav.popBackStack() }
+        Box(Modifier.align(Alignment.Center)) {
+            EmptyState("Bulunamadı", "Bu öğe kütüphanede yok. Yeniden taramayı dene.", Ico.Info)
+        }
     }
 }
 
 @Composable
-fun MovieDetailScreen(nav: NavController, id: String) {
+fun MovieDetailScreen(nav: NavHostController, id: String) {
+    val p = pal
     val repo = Services.repo
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -157,87 +151,70 @@ fun MovieDetailScreen(nav: NavController, id: String) {
     }
     val pr = progress[id]
     val resumable = pr?.inProgress == true
+    val hasTr = m.localSubs.isNotEmpty() || m.subs.any { it.lang == "tr" }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().background(p.bg),
         contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        item { Hero(m.backdrop ?: m.poster, m.displayTitle) { nav.popBackStack() } }
         item {
-            val meta = listOfNotNull(
-                m.displayYear?.toString(), fmtRuntime(m.runtime), fmtRating(m.rating),
-            ).joinToString("  ·  ")
-            DetailHeader(
-                tmdbImg(m.backdrop, "w1280"), tmdbImg(m.poster, "w342"),
-                m.displayTitle, m.originalTitle, meta, m.genres,
-            ) { nav.popBackStack() }
+            TitleBlock(m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null)
         }
         item {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { nav.navigate("player/${m.id}") },
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (resumable) "Devam et (${fmtTime(pr!!.position)})" else "Oynat")
-                }
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Pill(
+                    if (resumable) "Devam et · ${fmtTime(pr!!.position)}" else "Oynat",
+                    icon = Ico.Play, modifier = Modifier.fillMaxWidth(),
+                ) { nav.navigate("player/${m.id}") }
                 if (resumable) {
-                    OutlinedButton(onClick = { repo.clearProgress(m.id); nav.navigate("player/${m.id}") }) {
-                        Text("Baştan")
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    ProgressBar(pr!!.fraction, height = 4.dp)
+                    Spacer(Modifier.height(4.dp))
+                    Txt(fmtRemaining(pr.duration - pr.position), Type.caption, p.label2)
                 }
-                OutlinedButton(onClick = { showSubs = true }) { Text("Altyazı") }
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    if (resumable) ActionTile(Ico.Refresh, "Baştan") {
+                        repo.clearProgress(m.id); nav.navigate("player/${m.id}")
+                    }
+                    ActionTile(Ico.Captions, if (hasTr) "Altyazı ✓" else "Altyazı", active = hasTr) { showSubs = true }
+                    ActionTile(Ico.CircleCheck, if (pr?.watched == true) "İzlendi" else "İzlemedim", active = pr?.watched == true) {
+                        repo.setWatched(m.id, pr?.watched != true)
+                    }
+                    ActionTile(Ico.Pencil, "Eşleştir") { showMatch = true }
+                }
             }
         }
-        m.tagline?.let { t ->
-            item {
-                Text(
-                    t, style = MaterialTheme.typography.bodyMedium, color = Accent,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-        }
+        item { GenreChips(m.genres) { nav.openGenre(true, it) } }
+        item { Overview(m.overview ?: if (!m.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
+        item { CastShelf(m.cast, m.director) }
         item {
-            Text(
-                m.overview ?: if (m.metaTried) "Açıklama bulunamadı." else "Bilgiler henüz indirilmedi (TMDB anahtarı gerekli).",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-        item { CastRow(m.cast) }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text("Dosya", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(m.fileName, style = MaterialTheme.typography.bodySmall, color = Muted)
-                Text(fmtSize(m.size), style = MaterialTheme.typography.bodySmall, color = Muted)
+            Group("Dosya") {
+                ListRow("Ad", subtitle = m.fileName)
+                RowDivider()
+                ListRow("Boyut", value = fmtSize(m.size))
+                RowDivider()
                 val subsText = (m.localSubs.map { "Türkçe (indirildi)" } +
                     m.subs.map { "${it.lang.ifBlank { "?" }.uppercase()} (NAS)" }).distinct()
-                if (subsText.isNotEmpty()) {
-                    Text("Altyazılar: " + subsText.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { repo.setWatched(m.id, pr?.watched != true) }) {
-                        Text(if (pr?.watched == true) "İzlenmedi yap" else "İzlendi işaretle")
-                    }
-                    TextButton(onClick = { showMatch = true }) { Text("Eşleşmeyi düzelt") }
-                }
+                ListRow("Harici altyazı", value = if (subsText.isEmpty()) "Yok" else subsText.joinToString(", "))
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
     if (showSubs) {
-        val p = repo.findPlayable(m.id)
-        if (p != null) {
-            SubtitleSearchDialog(p, onDismiss = { showSubs = false }) {
+        repo.findPlayable(m.id)?.let { pl ->
+            SubtitleSearchSheet(pl, onDismiss = { showSubs = false }) {
                 Toast.makeText(context, "Türkçe altyazı kaydedildi", Toast.LENGTH_SHORT).show()
             }
         }
     }
     if (showMatch) {
-        RematchDialog("movie", m.parsedTitle, onDismiss = { showMatch = false }) { tmdbId ->
+        RematchSheet("movie", m.parsedTitle, onDismiss = { showMatch = false }) { imdb ->
             scope.launch {
-                runCatching { repo.rematchMovie(m.id, tmdbId) }
+                runCatching { repo.rematchMovie(m.id, imdb) }
                     .onFailure { Toast.makeText(context, "Hata: ${it.message}", Toast.LENGTH_SHORT).show() }
             }
         }
@@ -245,7 +222,8 @@ fun MovieDetailScreen(nav: NavController, id: String) {
 }
 
 @Composable
-fun ShowDetailScreen(nav: NavController, id: String) {
+fun ShowDetailScreen(nav: NavHostController, id: String) {
+    val p = pal
     val repo = Services.repo
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -262,68 +240,47 @@ fun ShowDetailScreen(nav: NavController, id: String) {
     val upNext = remember(s, progress) { repo.upNext(s, progress) }
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(s, selSeason) { s.episodes.filter { it.season == selSeason }.sortedBy { it.episode } }
+    val seen = s.episodes.count { progress[it.id]?.watched == true }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().background(p.bg),
         contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        item { Hero(s.backdrop ?: s.poster, s.displayTitle) { nav.popBackStack() } }
         item {
-            val seen = s.episodes.count { progress[it.id]?.watched == true }
-            val meta = listOfNotNull(
-                s.displayYear?.toString(), fmtRating(s.rating),
-                "${seasons.size} sezon · ${s.episodes.size} bölüm", if (seen > 0) "$seen izlendi" else null,
-            ).joinToString("  ·  ")
-            DetailHeader(
-                tmdbImg(s.backdrop, "w1280"), tmdbImg(s.poster, "w342"),
-                s.displayTitle, s.originalTitle, meta, s.genres,
-            ) { nav.popBackStack() }
-        }
-        if (upNext != null) item {
-            val pr = progress[upNext.id]
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { nav.navigate("player/${upNext.id}") },
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, null)
-                    Spacer(Modifier.width(4.dp))
-                    Text((if (pr?.inProgress == true) "Devam et " else "Oynat ") + upNext.code)
-                }
-                OutlinedButton(onClick = { showMatch = true }) { Text("Eşleşmeyi düzelt") }
-            }
-        }
-        item {
-            Text(
-                s.overview ?: if (s.metaTried) "Açıklama bulunamadı." else "Bilgiler henüz indirilmedi (TMDB anahtarı gerekli).",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
+            TitleBlock(
+                s.displayTitle, s.originalTitle, s.displayYear, null, s.rating,
+                "${seasons.size} sezon" + if (seen > 0) " · $seen/${s.episodes.size} izlendi" else "",
             )
         }
-        item { CastRow(s.cast) }
         item {
-            val idx = seasons.indexOf(selSeason).coerceAtLeast(0)
-            ScrollableTabRow(
-                selectedTabIndex = idx,
-                edgePadding = 16.dp,
-                containerColor = Bg,
-                contentColor = Accent,
-                divider = {},
-                indicator = { positions ->
-                    if (idx < positions.size) {
-                        TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[idx]), color = Accent)
-                    }
-                },
-            ) {
-                seasons.forEach { n ->
-                    Tab(
-                        selected = n == selSeason,
-                        onClick = { selSeason = n },
-                        selectedContentColor = Accent,
-                        unselectedContentColor = Muted,
-                        text = { Text(if (n == 0) "Özel" else "Sezon $n") },
-                    )
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                if (upNext != null) {
+                    val upPr = progress[upNext.id]
+                    Pill(
+                        (if (upPr?.inProgress == true) "Devam et · " else "Oynat · ") + upNext.code,
+                        icon = Ico.Play, modifier = Modifier.fillMaxWidth(),
+                    ) { nav.navigate("player/${upNext.id}") }
+                    Spacer(Modifier.height(6.dp))
+                    Txt(upNext.displayTitle, Type.footnote, p.label2, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
                 }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    val allSeen = s.episodes.isNotEmpty() && seen == s.episodes.size
+                    ActionTile(Ico.CircleCheck, if (allSeen) "Hepsi izlendi" else "Sezonu izledim", active = allSeen) {
+                        val target = eps.any { progress[it.id]?.watched != true }
+                        eps.forEach { repo.setWatched(it.id, target) }
+                    }
+                    ActionTile(Ico.Pencil, "Eşleştir") { showMatch = true }
+                }
+            }
+        }
+        item { GenreChips(s.genres) { nav.openGenre(false, it) } }
+        item { Overview(s.overview ?: if (!s.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
+        item {
+            ChipRow(seasons.map { if (it == 0) "Özel" else "Sezon $it" }, seasons.indexOf(selSeason).coerceAtLeast(0)) {
+                selSeason = seasons[it]
             }
         }
         items(eps, key = { it.id }) { e ->
@@ -336,20 +293,21 @@ fun ShowDetailScreen(nav: NavController, id: String) {
                 onSubs = { subsFor = e.id },
             )
         }
+        item { CastShelf(s.cast, null) }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 
     subsFor?.let { eid ->
-        val p = repo.findPlayable(eid)
-        if (p != null) {
-            SubtitleSearchDialog(p, onDismiss = { subsFor = null }) {
+        repo.findPlayable(eid)?.let { pl ->
+            SubtitleSearchSheet(pl, onDismiss = { subsFor = null }) {
                 Toast.makeText(context, "Türkçe altyazı kaydedildi", Toast.LENGTH_SHORT).show()
             }
         }
     }
     if (showMatch) {
-        RematchDialog("tv", s.parsedTitle, onDismiss = { showMatch = false }) { tmdbId ->
+        RematchSheet("series", s.parsedTitle, onDismiss = { showMatch = false }) { imdb ->
             scope.launch {
-                runCatching { repo.rematchShow(s.id, tmdbId) }
+                runCatching { repo.rematchShow(s.id, imdb) }
                     .onFailure { Toast.makeText(context, "Hata: ${it.message}", Toast.LENGTH_SHORT).show() }
             }
         }
@@ -365,32 +323,47 @@ private fun EpisodeRow(
     onToggleWatched: () -> Unit,
     onSubs: () -> Unit,
 ) {
+    val p = pal
+    val hasTr = e.localSubs.isNotEmpty() || e.subs.any { it.lang == "tr" }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().tap(onClick = onPlay).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.width(150.dp).aspectRatio(16f / 9f)) {
-            ImageBox(tmdbImg(e.still, "w300"), "${e.code}", Modifier.fillMaxSize())
-            if (fraction != null) ProgressLine(fraction, Modifier.align(Alignment.BottomCenter))
+        Box(Modifier.width(136.dp).aspectRatio(16f / 9f)) {
+            Artwork(e.still, e.code, Modifier.fillMaxSize())
+            if (fraction != null) ProgressBar(fraction, Modifier.align(Alignment.BottomCenter).padding(6.dp))
+            Box(
+                Modifier.align(Alignment.Center).size(30.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(0x73000000)),
+                contentAlignment = Alignment.Center,
+            ) { Glyph(Ico.Play, androidx.compose.ui.graphics.Color.White, 14.dp) }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                "${e.episode}. ${e.displayTitle}",
-                style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            val meta = listOfNotNull(fmtRuntime(e.runtime), e.airDate).joinToString(" · ")
-            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = Muted)
+            Txt("${e.episode}. ${e.displayTitle}", Type.headline, maxLines = 2)
+            val meta = listOfNotNull(fmtRuntime(e.runtime), e.airDate?.let { formatDate(it) }).joinToString(" · ")
+            if (meta.isNotBlank()) Txt(meta, Type.caption, p.label2, maxLines = 1)
             e.overview?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            TextButton(onClick = onSubs, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                Text(if (e.localSubs.isNotEmpty() || e.subs.any { it.lang == "tr" }) "Altyazı ✓" else "Altyazı ara", style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.height(3.dp))
+                Txt(it, Type.footnote, p.label2, maxLines = 3)
             }
         }
-        IconButton(onClick = onToggleWatched) {
-            if (watched) Icon(Icons.Filled.CheckCircle, "İzlendi", tint = Accent, modifier = Modifier.size(22.dp))
-            else Icon(Icons.Outlined.CheckCircle, "İzlenmedi", tint = Muted, modifier = Modifier.size(22.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(38.dp).tap(onClick = onToggleWatched), contentAlignment = Alignment.Center) {
+                Glyph(if (watched) Ico.CircleCheck else Ico.Circle, if (watched) p.accent else p.label3, 22.dp)
+            }
+            Box(Modifier.size(38.dp).tap(onClick = onSubs), contentAlignment = Alignment.Center) {
+                Glyph(Ico.Captions, if (hasTr) p.accent else p.label3, 20.dp)
+            }
         }
     }
+}
+
+private val TR_MONTHS = listOf("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
+
+fun formatDate(iso: String): String {
+    val parts = iso.take(10).split('-')
+    val y = parts.getOrNull(0) ?: return iso
+    val mo = parts.getOrNull(1)?.toIntOrNull() ?: return y
+    val d = parts.getOrNull(2)?.toIntOrNull() ?: return "${TR_MONTHS.getOrElse(mo - 1) { "" }} $y"
+    return "$d ${TR_MONTHS.getOrElse(mo - 1) { "" }} $y"
 }

@@ -4,10 +4,11 @@ import android.content.pm.ActivityInfo
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,16 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -265,47 +255,50 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
         if (controlsVisible) {
             Row(
-                Modifier.fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().background(Color(0x8C000000)).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = Color.White) }
+                RoundIconButton(Ico.Back, tint = Color.White, bg = Color(0x33FFFFFF), onClick = onBack)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(playable?.title ?: "", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    playable?.subtitle?.let {
-                        Text(it, color = Color(0xFFBBBBBB), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Txt(playable?.title ?: "", Type.title3.copy(fontFamily = Serif), Color.White, maxLines = 1)
+                    playable?.subtitle?.let { Txt(it, Type.footnote, Color(0xFFCFCBC2), maxLines = 1) }
                 }
-                TextButton(onClick = { showTracks = true }) { Text("Altyazı / Ses", color = Color.White) }
+                RoundIconButton(Ico.Captions, tint = Color.White, bg = Color(0x33FFFFFF)) { showTracks = true }
                 if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
-                    TextButton(onClick = {
+                    Spacer(Modifier.width(10.dp))
+                    RoundIconButton(Ico.Next, tint = Color.White, bg = Color(0x33FFFFFF)) {
                         saveNow()
                         repo.nextEpisode(currentId)?.let { currentId = it.id }
-                    }) { Text("Sonraki bölüm", color = Accent) }
+                    }
                 }
             }
         }
 
         if (resumeFrom > 0) {
             Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 72.dp)
-                    .background(Color(0xCC000000), CardShape).padding(start = 12.dp),
+                Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 80.dp)
+                    .background(Color(0xD9000000), R12).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${fmtTime(resumeFrom)} noktasından devam ediliyor", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { exo.seekTo(0); resumeFrom = 0 }) { Text("Baştan başla", color = Accent) }
+                Txt("${fmtTime(resumeFrom)} noktasından devam", Type.footnote, Color.White)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.background(Color(0x33FFFFFF), R10).tap { exo.seekTo(0); resumeFrom = 0 }.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                    Txt("Baştan başla", Type.footnote, Color.White)
+                }
             }
         }
 
         message?.let {
-            Text(
-                it, color = Color.White, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
-                    .background(Color(0xCC000000), CardShape).padding(horizontal = 14.dp, vertical = 8.dp),
+            Txt(
+                it, Type.subhead, Color.White,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
+                    .background(Color(0xD9000000), R12).padding(horizontal = 16.dp, vertical = 9.dp),
             )
         }
 
         if (playable == null) {
-            Text("Dosya kütüphanede bulunamadı", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            Txt("Dosya kütüphanede bulunamadı", Type.body, Color.White, modifier = Modifier.align(Alignment.Center))
         }
     }
 
@@ -319,7 +312,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     if (showSearch) {
         val p = repo.findPlayable(currentId)
         if (p != null) {
-            SubtitleSearchDialog(p, onDismiss = { showSearch = false }) {
+            SubtitleSearchSheet(p, onDismiss = { showSearch = false }) {
                 scope.launch {
                     reloadKeepingPosition()
                     message = "Altyazı yüklendi"
@@ -331,9 +324,12 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
 @Composable
 private fun TrackDialog(player: Player, onDismiss: () -> Unit, onSearch: () -> Unit) {
+    val p = pal
     val text = remember { tracksOf(player, C.TRACK_TYPE_TEXT) }
     val audio = remember { tracksOf(player, C.TRACK_TYPE_AUDIO) }
-    val textDisabled = remember { player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) || text.none { it.selected } }
+    val textDisabled = remember {
+        player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) || text.none { it.selected }
+    }
 
     fun select(type: Int, opt: TrackOpt) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -343,44 +339,38 @@ private fun TrackDialog(player: Player, onDismiss: () -> Unit, onSearch: () -> U
         onDismiss()
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface1,
-        tonalElevation = 0.dp,
-        title = { Text("Altyazı ve ses") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                item { Text("Altyazı", color = Accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp)) }
-                item {
-                    OptionRow("Kapalı", textDisabled) {
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                        onDismiss()
-                    }
+    Sheet("Altyazı ve ses", onDismiss) {
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            item { Txt("ALTYAZI", Type.footnote, p.label2, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp)) }
+            item {
+                OptionRow("Kapalı", textDisabled) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    onDismiss()
                 }
-                items(text) { o -> OptionRow(o.label, o.selected && !textDisabled) { select(C.TRACK_TYPE_TEXT, o) } }
-                item {
-                    TextButton(onClick = onSearch) { Text("İnternetten Türkçe altyazı ara…", color = Accent) }
-                }
-                item { HorizontalDivider(color = Surface2) }
-                item { Text("Ses", color = Accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp)) }
-                if (audio.isEmpty()) item { Text("Ses parçası yok", color = Muted) }
-                items(audio) { o -> OptionRow(o.label, o.selected) { select(C.TRACK_TYPE_AUDIO, o) } }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-    )
+            items(text) { o -> OptionRow(o.label, o.selected && !textDisabled) { select(C.TRACK_TYPE_TEXT, o) } }
+            item {
+                ListRow("İnternette Türkçe altyazı ara", icon = Ico.Search, titleColor = p.accent, onClick = onSearch)
+            }
+            item { Spacer(Modifier.height(10.dp)) }
+            item { Txt("SES", Type.footnote, p.label2, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp)) }
+            if (audio.isEmpty()) item { Txt("Ses parçası yok", Type.body, p.label2, modifier = Modifier.padding(20.dp)) }
+            items(audio) { o -> OptionRow(o.label, o.selected) { select(C.TRACK_TYPE_AUDIO, o) } }
+        }
+    }
 }
 
 @Composable
 private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val p = pal
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().tap(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(28.dp)) {
-            if (selected) Icon(Icons.Filled.Check, null, tint = Accent)
+        Box(Modifier.width(30.dp)) {
+            if (selected) Glyph(Ico.Check, p.accent, 20.dp)
         }
-        Text(label, color = if (selected) Color.White else Color(0xFFCCCCCC))
+        Txt(label, Type.body, if (selected) p.label else p.label2, maxLines = 1)
     }
 }

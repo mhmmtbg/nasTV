@@ -1,39 +1,30 @@
 package com.mhmmtbg.nastv.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import com.mhmmtbg.nastv.Services
-import com.mhmmtbg.nastv.data.tmdbImg
 import java.text.Collator
 import java.util.Locale
 
@@ -41,6 +32,7 @@ data class GridEntry(
     val id: String,
     val route: String,
     val title: String,
+    val searchKeys: List<String>,
     val year: Int?,
     val poster: String?,
     val rating: Double?,
@@ -52,114 +44,91 @@ data class GridEntry(
 )
 
 @Composable
-fun chipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = Accent,
-    selectedLabelColor = Color.Black,
-    containerColor = Surface1,
-    labelColor = Muted,
-)
-
-@Composable
-fun LibraryScreen(nav: NavController, movies: Boolean) {
+fun LibraryScreen(nav: NavHostController, movies: Boolean, initialGenre: String?) {
+    val p = pal
     val repo = Services.repo
     val lib by repo.library.collectAsState()
     val progress by repo.progress.collectAsState()
-    var sort by rememberSaveable { mutableStateOf("added") }
-    var genre by rememberSaveable { mutableStateOf<String?>(null) }
-    var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var genre by rememberSaveable(initialGenre) { mutableStateOf(initialGenre) }
+    var query by rememberSaveable { mutableStateOf("") }
 
     val all: List<GridEntry> = remember(lib, progress, movies) {
         if (movies) lib.movies.map { m ->
-            val p = progress[m.id]
+            val pr = progress[m.id]
             GridEntry(
-                m.id, "movie/${m.id}", m.displayTitle, m.displayYear, tmdbImg(m.poster, "w342"), m.rating,
-                m.addedAt, m.genres, m.displayYear?.toString(), p?.takeIf { it.inProgress }?.fraction, p?.watched == true,
+                m.id, "movie/${m.id}", m.displayTitle, listOfNotNull(m.title, m.originalTitle, m.parsedTitle),
+                m.displayYear, m.poster, m.rating, m.addedAt, m.genres, m.displayYear?.toString(),
+                pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true,
             )
         } else lib.shows.map { s ->
             val total = s.episodes.size
             val seen = s.episodes.count { progress[it.id]?.watched == true }
             GridEntry(
-                s.id, "show/${s.id}", s.displayTitle, s.displayYear, tmdbImg(s.poster, "w342"), s.rating,
-                s.addedAt, s.genres, "$total bölüm", null, total > 0 && seen == total,
+                s.id, "show/${s.id}", s.displayTitle, listOfNotNull(s.title, s.originalTitle, s.parsedTitle),
+                s.displayYear, s.poster, s.rating, s.addedAt, s.genres,
+                if (seen in 1 until total) "$seen/$total izlendi" else "$total bölüm",
+                null, total > 0 && seen == total,
             )
         }
     }
-    val genres = remember(all) { all.flatMap { it.genres }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key } }
+    val genres = remember(all) {
+        all.flatMap { it.genres }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }
+    }
     val collator = remember { Collator.getInstance(Locale.forLanguageTag("tr")) }
-    val list = remember(all, sort, genre, unwatchedOnly) {
+    val list = remember(all, sort, genre, query) {
         var l = all
         val g = genre
         if (g != null) l = l.filter { g in it.genres }
-        if (unwatchedOnly) l = l.filter { !it.watched }
+        val q = normalizeForSearch(query.trim())
+        if (q.isNotEmpty()) l = l.filter { e -> e.searchKeys.any { normalizeForSearch(it).contains(q) } }
         when (sort) {
-            "az" -> l.sortedWith { a, b -> collator.compare(a.title, b.title) }
-            "year" -> l.sortedByDescending { it.year ?: 0 }
-            "rating" -> l.sortedByDescending { it.rating ?: 0.0 }
+            1 -> l.sortedWith { a, b -> collator.compare(a.title, b.title) }
+            2 -> l.sortedByDescending { it.year ?: 0 }
+            3 -> l.sortedByDescending { it.rating ?: 0.0 }
             else -> l.sortedByDescending { it.addedAt }
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            TopAppBar(
-                title = { Text(if (movies) "Filmler (${all.size})" else "Diziler (${all.size})") },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
-                actions = { IconButton(onClick = { nav.navigate("search") }) { Icon(Icons.Filled.Search, "Ara") } },
-            )
-        },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
-            val sorts = listOf("added" to "Son eklenen", "az" to "A-Z", "year" to "Yıl", "rating" to "Puan")
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(sorts) { (k, label) ->
-                    FilterChip(selected = sort == k, onClick = { sort = k }, label = { Text(label) }, colors = chipColors(), border = null)
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(106.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxSize().background(p.bg),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                androidx.compose.foundation.layout.Box(Modifier.layoutBleed(20.dp)) {
+                    LargeTitle(if (movies) "Filmler" else "Diziler", "${all.size} ${if (movies) "film" else "dizi"}")
                 }
-                item {
-                    FilterChip(
-                        selected = unwatchedOnly, onClick = { unwatchedOnly = !unwatchedOnly },
-                        label = { Text("İzlenmemiş") }, colors = chipColors(), border = null,
-                    )
-                }
+                Spacer(Modifier.height(6.dp))
+                SearchField(query, { query = it }, if (movies) "Filmlerde ara" else "Dizilerde ara")
+                Spacer(Modifier.height(12.dp))
+                Segmented(listOf("Yeni", "A–Z", "Yıl", "Puan"), sort, Modifier.fillMaxWidth()) { sort = it }
             }
-            if (genres.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        FilterChip(selected = genre == null, onClick = { genre = null }, label = { Text("Tüm türler") }, colors = chipColors(), border = null)
-                    }
-                    items(genres) { g ->
-                        FilterChip(
-                            selected = genre == g, onClick = { genre = if (genre == g) null else g },
-                            label = { Text(g) }, colors = chipColors(), border = null,
-                        )
-                    }
-                }
-            }
-            if (list.isEmpty()) {
-                EmptyState(
-                    if (all.isEmpty()) "Henüz içerik yok" else "Sonuç yok",
-                    if (all.isEmpty()) "Ana sayfadan ya da Ayarlar'dan kütüphaneyi tara." else "Filtreleri değiştir.",
-                    null,
-                ) {}
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(list, key = { it.id }) { e ->
-                        PosterCard(e.title, e.sub, e.poster, e.progress, e.watched) { nav.navigate(e.route) }
-                    }
+        }
+        if (genres.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                val opts = listOf("Tümü") + genres
+                val sel = genre?.let { opts.indexOf(it) }?.takeIf { it > 0 } ?: 0
+                androidx.compose.foundation.layout.Box(Modifier.layoutBleed(20.dp)) {
+                    ChipRow(opts, sel) { i -> genre = if (i == 0) null else opts[i] }
                 }
             }
         }
+        if (list.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(
+                    if (all.isEmpty()) "Henüz içerik yok" else "Sonuç yok",
+                    if (all.isEmpty()) "Ana sayfadan kütüphaneni tara." else "Aramayı ya da filtreyi değiştir.",
+                    if (movies) Ico.Film else Ico.Tv,
+                )
+            }
+        }
+        items(list, key = { it.id }) { e ->
+            PosterTile(e.title, e.sub, e.poster, e.progress, e.watched) { nav.navigate(e.route) }
+        }
     }
 }
+

@@ -6,47 +6,60 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.mhmmtbg.nastv.ui.Accent
+import androidx.navigation.navArgument
+import com.mhmmtbg.nastv.ui.Glyph
 import com.mhmmtbg.nastv.ui.HomeScreen
+import com.mhmmtbg.nastv.ui.Ico
 import com.mhmmtbg.nastv.ui.LibraryScreen
 import com.mhmmtbg.nastv.ui.MovieDetailScreen
 import com.mhmmtbg.nastv.ui.NasTvTheme
 import com.mhmmtbg.nastv.ui.PlayerScreen
 import com.mhmmtbg.nastv.ui.SearchScreen
 import com.mhmmtbg.nastv.ui.SettingsScreen
+import com.mhmmtbg.nastv.ui.SetupScreen
 import com.mhmmtbg.nastv.ui.ShowDetailScreen
-import com.mhmmtbg.nastv.ui.Surface1
+import com.mhmmtbg.nastv.ui.Txt
+import com.mhmmtbg.nastv.ui.Type
+import com.mhmmtbg.nastv.ui.pal
+import com.mhmmtbg.nastv.ui.tap
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
         setContent {
+            val dark = isSystemInDarkTheme()
+            androidx.compose.runtime.LaunchedEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                    navigationBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                )
+            }
             NasTvTheme { AppRoot() }
         }
     }
@@ -54,58 +67,80 @@ class MainActivity : ComponentActivity() {
 
 private data class TabItem(val route: String, val label: String, val icon: ImageVector)
 
+private val tabs = listOf(
+    TabItem("home", "Ana Sayfa", Ico.Home),
+    TabItem("movies", "Filmler", Ico.Film),
+    TabItem("shows", "Diziler", Ico.Tv),
+    TabItem("search", "Ara", Ico.Search),
+    TabItem("settings", "Ayarlar", Ico.Sliders),
+)
+
+@Composable
+private fun TabBar(nav: NavHostController, current: String?) {
+    val p = pal
+    Column(Modifier.fillMaxWidth().background(p.bg)) {
+        Box(Modifier.fillMaxWidth().height(0.6.dp).background(p.separator))
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEach { t ->
+                val sel = current == t.route
+                Column(
+                    Modifier.weight(1f).tap {
+                        if (!sel) nav.navigate(t.route) {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Glyph(t.icon, if (sel) p.accent else p.label3, 24.dp)
+                    Spacer(Modifier.height(3.dp))
+                    Txt(t.label, Type.caption2, if (sel) p.accent else p.label3, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun AppRoot() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val route = entry?.destination?.route
-    val tabs = listOf(
-        TabItem("home", "Ana Sayfa", Icons.Filled.Home),
-        TabItem("movies", "Filmler", Icons.Filled.PlayArrow),
-        TabItem("shows", "Diziler", Icons.AutoMirrored.Filled.List),
-        TabItem("settings", "Ayarlar", Icons.Filled.Settings),
-    )
+    val route = entry?.destination?.route?.substringBefore('?')
     val showBar = tabs.any { it.route == route }
+    val p = pal
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            if (showBar) {
-                NavigationBar(containerColor = Surface1, tonalElevation = androidx.compose.ui.unit.Dp(0f)) {
-                    tabs.forEach { t ->
-                        NavigationBarItem(
-                            selected = route == t.route,
-                            onClick = {
-                                nav.navigate(t.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(t.icon, contentDescription = t.label) },
-                            label = { Text(t.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Accent,
-                                selectedTextColor = Accent,
-                                indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                            ),
-                        )
-                    }
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        Box(Modifier.weight(1f)) {
+            NavHost(nav, startDestination = "home") {
+                composable("home") { HomeScreen(nav) }
+                composable(
+                    "movies?genre={genre}",
+                    arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) { LibraryScreen(nav, movies = true, initialGenre = it.arguments?.getString("genre")) }
+                composable(
+                    "shows?genre={genre}",
+                    arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) { LibraryScreen(nav, movies = false, initialGenre = it.arguments?.getString("genre")) }
+                composable("search") { SearchScreen(nav) }
+                composable("settings") { SettingsScreen(nav) }
+                composable("setup") { SetupScreen(nav) }
+                composable("movie/{id}") { MovieDetailScreen(nav, it.arguments?.getString("id") ?: "") }
+                composable("show/{id}") { ShowDetailScreen(nav, it.arguments?.getString("id") ?: "") }
+                composable("player/{id}") {
+                    PlayerScreen(it.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
                 }
             }
-        },
-    ) { pad ->
-        NavHost(nav, startDestination = "home", modifier = Modifier.padding(pad)) {
-            composable("home") { HomeScreen(nav) }
-            composable("movies") { LibraryScreen(nav, movies = true) }
-            composable("shows") { LibraryScreen(nav, movies = false) }
-            composable("settings") { SettingsScreen() }
-            composable("search") { SearchScreen(nav) }
-            composable("movie/{id}") { MovieDetailScreen(nav, it.arguments?.getString("id") ?: "") }
-            composable("show/{id}") { ShowDetailScreen(nav, it.arguments?.getString("id") ?: "") }
-            composable("player/{id}") {
-                PlayerScreen(it.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
-            }
         }
+        if (showBar) TabBar(nav, route)
+    }
+}
+
+fun NavHostController.openGenre(movies: Boolean, genre: String) {
+    navigate((if (movies) "movies" else "shows") + "?genre=" + android.net.Uri.encode(genre)) {
+        launchSingleTop = true
     }
 }

@@ -41,8 +41,7 @@ class SubtitleManager(
     private val repo: LibraryRepository,
 ) {
     val providers: List<SubtitleProvider> = listOf(
-        OpenSubtitlesProvider(http),
-        SubdlProvider(http),
+        StremioOpenSubtitlesProvider(http),
         PodnapisiProvider(http),
     )
 
@@ -52,22 +51,23 @@ class SubtitleManager(
     fun anyProviderEnabled(): Boolean = providers.any { it.enabled(settings.current) }
 
     private fun buildQuery(p: Playable): SubQuery {
-        val s = settings.current
-        val hash = if (s.osApiKey.isNotBlank()) runCatching { smb.osHash(p.path) }.getOrNull() else null
+        val hs = runCatching { smb.osHash(p.path) }.getOrNull()
+        val hash = hs?.first
+        val size = hs?.second
         val sh = p.show
         val ep = p.episode
         return if (sh != null && ep != null) {
             SubQuery(
                 title = sh.parsedTitle, year = sh.year ?: sh.parsedYear,
                 tmdbId = null, imdbId = null, showTmdbId = sh.tmdbId, showImdbId = sh.imdbId,
-                season = ep.season, episode = ep.episode, fileName = p.fileName, hash = hash, isEpisode = true,
+                season = ep.season, episode = ep.episode, fileName = p.fileName, hash = hash, size = size, isEpisode = true,
             )
         } else {
             val m = p.movie
             SubQuery(
                 title = m?.parsedTitle ?: p.title, year = m?.displayYear,
                 tmdbId = m?.tmdbId, imdbId = m?.imdbId, showTmdbId = null, showImdbId = null,
-                season = null, episode = null, fileName = p.fileName, hash = hash, isEpisode = false,
+                season = null, episode = null, fileName = p.fileName, hash = hash, size = size, isEpisode = false,
             )
         }
     }
@@ -92,8 +92,7 @@ class SubtitleManager(
             }
         }
         sc += when (r.provider) {
-            "OpenSubtitles" -> 6
-            "SubDL" -> 4
+            "OpenSubtitles" -> 20 + maxOf(0, 25 - r.rank)
             else -> 0
         }
         sc += minOf(r.downloads / 2000, 5)
