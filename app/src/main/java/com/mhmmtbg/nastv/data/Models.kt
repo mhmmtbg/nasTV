@@ -1,0 +1,149 @@
+package com.mhmmtbg.nastv.data
+
+import kotlinx.serialization.Serializable
+import java.security.MessageDigest
+
+@Serializable
+data class CastMember(
+    val name: String,
+    val character: String = "",
+    val profile: String? = null,
+)
+
+/**
+ * Altyazı dosyası.
+ * local=false: NAS üzerindeki yan dosya (path paylaşım köküne göre).
+ * local=true: uygulamanın indirdiği dosya (path mutlak yerel yol).
+ */
+@Serializable
+data class SubFile(
+    val path: String,
+    val lang: String = "",
+    val local: Boolean = false,
+    val nasCopy: String? = null,
+    val source: String? = null,
+)
+
+@Serializable
+data class Movie(
+    val id: String,
+    val path: String,
+    val fileName: String,
+    val size: Long = 0,
+    val addedAt: Long = 0,
+    val parsedTitle: String,
+    val parsedYear: Int? = null,
+    val tmdbId: Int? = null,
+    val imdbId: String? = null,
+    val title: String? = null,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val overview: String? = null,
+    val tagline: String? = null,
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val rating: Double? = null,
+    val runtime: Int? = null,
+    val genres: List<String> = emptyList(),
+    val cast: List<CastMember> = emptyList(),
+    val metaTried: Boolean = false,
+    val subs: List<SubFile> = emptyList(),
+    val localSubs: List<SubFile> = emptyList(),
+) {
+    val displayTitle: String get() = title ?: parsedTitle
+    val displayYear: Int? get() = year ?: parsedYear
+}
+
+@Serializable
+data class Episode(
+    val id: String,
+    val path: String,
+    val fileName: String,
+    val size: Long = 0,
+    val addedAt: Long = 0,
+    val season: Int,
+    val episode: Int,
+    val episodeEnd: Int? = null,
+    val fileTitle: String? = null,
+    val title: String? = null,
+    val overview: String? = null,
+    val still: String? = null,
+    val airDate: String? = null,
+    val runtime: Int? = null,
+    val metaTried: Boolean = false,
+    val subs: List<SubFile> = emptyList(),
+    val localSubs: List<SubFile> = emptyList(),
+) {
+    val displayTitle: String get() = title ?: fileTitle ?: "Bölüm $episode"
+    val code: String
+        get() = "S${season}:B$episode" + (episodeEnd?.let { "-$it" } ?: "")
+}
+
+@Serializable
+data class Show(
+    val id: String,
+    val key: String,
+    val parsedTitle: String,
+    val parsedYear: Int? = null,
+    val tmdbId: Int? = null,
+    val imdbId: String? = null,
+    val title: String? = null,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val overview: String? = null,
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val rating: Double? = null,
+    val genres: List<String> = emptyList(),
+    val cast: List<CastMember> = emptyList(),
+    val status: String? = null,
+    val metaTried: Boolean = false,
+    val episodes: List<Episode> = emptyList(),
+) {
+    val displayTitle: String get() = title ?: parsedTitle
+    val displayYear: Int? get() = year ?: parsedYear
+    val addedAt: Long get() = episodes.maxOfOrNull { it.addedAt } ?: 0L
+}
+
+@Serializable
+data class LibraryData(
+    val movies: List<Movie> = emptyList(),
+    val shows: List<Show> = emptyList(),
+    val lastScan: Long = 0,
+)
+
+@Serializable
+data class Progress(
+    val position: Long,
+    val duration: Long,
+    val updatedAt: Long,
+    val watched: Boolean = false,
+) {
+    val fraction: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val inProgress: Boolean
+        get() = !watched && duration > 0 && position > 30_000 && position < duration * 0.92
+}
+
+/** Oynatılabilir tek bir dosya (film ya da bölüm). */
+data class Playable(
+    val id: String,
+    val path: String,
+    val fileName: String,
+    val title: String,
+    val subtitle: String?,
+    val movie: Movie?,
+    val show: Show?,
+    val episode: Episode?,
+) {
+    val sidecars: List<SubFile> get() = movie?.subs ?: episode?.subs ?: emptyList()
+    val localSubs: List<SubFile> get() = movie?.localSubs ?: episode?.localSubs ?: emptyList()
+    val isEpisode: Boolean get() = episode != null
+}
+
+fun stableId(s: String): String {
+    val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+    return d.take(8).joinToString("") { "%02x".format(it) }
+}
+
+fun tmdbImg(path: String?, size: String): String? =
+    if (path.isNullOrBlank()) null else "https://image.tmdb.org/t/p/$size$path"
