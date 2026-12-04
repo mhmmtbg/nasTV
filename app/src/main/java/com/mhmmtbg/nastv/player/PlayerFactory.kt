@@ -33,6 +33,9 @@ object MemoryBudget {
 }
 
 object PlayerFactory {
+    /** Oynatma hızı uygulama açık kaldıkça hatırlanır (bölümden bölüme geçerken sıfırlanmaz). */
+    @Volatile var sessionSpeed: Float = 1f
+
 
     fun create(context: Context): ExoPlayer {
         // Donanım çözücü yoksa (DTS, TrueHD, AC3 vb.) FFmpeg yazılım çözücüsü devreye girer.

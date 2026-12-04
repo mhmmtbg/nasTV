@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -241,6 +242,13 @@ fun PlayerSettingsPanel(
     onSubScale: (Float) -> Unit,
     zoom: Boolean,
     onZoom: (Boolean) -> Unit,
+    speed: Float,
+    onSpeed: (Float) -> Unit,
+    sleepLabel: String?,
+    onSleep: (Int) -> Unit,
+    autoNext: Boolean,
+    onAutoNext: (Boolean) -> Unit,
+    showAutoNext: Boolean,
     onDismiss: () -> Unit,
 ) {
     SidePanel("Oynatma ayarları", onDismiss, width = 380.dp) {
@@ -268,6 +276,26 @@ fun PlayerSettingsPanel(
                 onSubScale(scales[it])
             }
             Spacer(Modifier.height(14.dp))
+            Txt("Oynatma hızı", Type.footnote, p.label2, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
+            val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+            Segmented(listOf("0,75×", "1×", "1,25×", "1,5×", "2×"), speeds.indexOfFirst { kotlin.math.abs(it - speed) < 0.01f }.coerceAtLeast(1),
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { onSpeed(speeds[it]) }
+            Spacer(Modifier.height(14.dp))
+            Txt("Uyku zamanlayıcısı" + (sleepLabel?.let { " · $it" } ?: ""), Type.footnote, p.label2, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
+            val sleeps = listOf(0, 30, 60, 90, -1)
+            var sleepSel by remember { mutableStateOf(if (sleepLabel == null) 0 else -2) }
+            Segmented(listOf("Kapalı", "30 dk", "60 dk", "90 dk", "Bitince"), sleeps.indexOf(sleepSel).coerceAtLeast(0),
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { sleepSel = sleeps[it]; onSleep(sleeps[it]) }
+            if (showAutoNext) {
+                Spacer(Modifier.height(8.dp))
+                ListRow(
+                    "Sonraki bölümü otomatik oynat",
+                    subtitle = "Bölüm bitince kısa bir geri sayımla başlar",
+                    trailing = { IosSwitch(autoNext, onAutoNext) },
+                    onClick = { onAutoNext(!autoNext) },
+                )
+            }
+            Spacer(Modifier.height(14.dp))
             Txt("Görüntü", Type.footnote, p.label2, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
             Segmented(listOf("Tüm görüntü", "Ekranı doldur"), if (zoom) 1 else 0, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
                 onZoom(it == 1)
@@ -275,4 +303,104 @@ fun PlayerSettingsPanel(
             Spacer(Modifier.height(8.dp))
         }
     }
+}
+
+
+/** Bölümün sonuna doğru sağ altta çıkan "Sıradaki" kartı. */
+@Composable
+fun UpNextCard(
+    next: com.mhmmtbg.nastv.data.Episode,
+    show: com.mhmmtbg.nastv.data.Show?,
+    modifier: Modifier = Modifier,
+    onPlay: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val tv = LocalIsTv.current
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (tv) { delay(80); runCatching { fr.requestFocus() } } }
+    CompositionLocalProvider(LocalPalette provides DarkPalette) {
+        Row(
+            modifier.width(420.dp).clip(R16).background(PanelBg).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(130.dp).height(73.dp).clip(R12).background(Color(0x33FFFFFF))) {
+                (next.still ?: show?.backdrop)?.let {
+                    coil.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Txt("Sıradaki · ${next.code}", Type.caption, Color(0xFFD5D0C6), maxLines = 1)
+                Txt(next.displayTitle, Type.subhead, Color.White, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("Şimdi izle", primary = true, modifier = Modifier.focusRequester(fr), onClick = onPlay)
+                    SmallButton("Kapat", onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
+/** Bölüm bitince: sıradaki bölüm, geri sayım ve düğmeler. */
+@Composable
+fun PostPlayOverlay(
+    next: com.mhmmtbg.nastv.data.Episode,
+    show: com.mhmmtbg.nastv.data.Show?,
+    countdown: Int?,
+    onPlay: () -> Unit,
+    onCancel: () -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val tv = LocalIsTv.current
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (tv) { delay(80); runCatching { fr.requestFocus() } } }
+    CompositionLocalProvider(LocalPalette provides DarkPalette) {
+        Box(Modifier.fillMaxSize().background(Color(0xE6000000)).pointerInput(Unit) { detectTapGestures { } }) {
+            Row(Modifier.align(Alignment.Center).fillMaxWidth(0.8f), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).aspectRatio16x9().clip(R16).background(Color(0x22FFFFFF))) {
+                    (next.still ?: show?.backdrop)?.let {
+                        coil.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                }
+                Spacer(Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Txt(if (countdown != null) "Sıradaki bölüm $countdown sn içinde" else "Sıradaki bölüm", Type.footnote, Color(0xFFD5D0C6))
+                    Spacer(Modifier.height(6.dp))
+                    show?.let { Txt(it.displayTitle, Type.subhead, Color(0xFFD5D0C6), maxLines = 1) }
+                    Txt("${next.code} · ${next.displayTitle}", Type.title2, Color.White, maxLines = 2)
+                    next.overview?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Txt(it, Type.footnote, Color(0xFFD5D0C6), maxLines = 4)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SmallButton("Oynat", primary = true, modifier = Modifier.focusRequester(fr), onClick = onPlay)
+                        if (countdown != null) SmallButton("Bekle", onClick = onCancel)
+                        SmallButton("Çık", onClick = onBack)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.aspectRatio16x9() = this.then(Modifier.aspectRatio(16f / 9f))
+
+@Composable
+private fun SmallButton(text: String, primary: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val src = remember { MutableInteractionSource() }
+    val bg = when {
+        f -> Color.White
+        primary -> DarkPalette.accent
+        else -> Color(0x33FFFFFF)
+    }
+    Box(
+        modifier.onFocusChanged { f = it.isFocused }
+            .clip(RoundedCornerShape(50)).background(bg)
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    ) { Txt(text, Type.subhead, if (f) Color.Black else Color.White, maxLines = 1) }
 }

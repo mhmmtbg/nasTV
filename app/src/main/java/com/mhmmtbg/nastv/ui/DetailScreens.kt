@@ -252,6 +252,16 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
         item { Overview(m.overview ?: if (!m.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
         item { CastShelf(m.cast, m.director) }
         item {
+            val similar = remember(lib.movies, m.id) { repo.similarMovies(lib.movies, m) }
+            if (similar.isNotEmpty()) Shelf("Benzer filmler") {
+                items(similar, key = { it.id }) { o ->
+                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, progress[o.id]?.watched == true, width = 110.dp) {
+                        nav.navigate("movie/${o.id}")
+                    }
+                }
+            }
+        }
+        item {
             InfoGroup(
                 listOfNotNull(
                     m.director?.let { "Yönetmen" to it },
@@ -380,6 +390,14 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
             )
         }
         item { CastShelf(s.cast, null) }
+        item {
+            val similar = remember(lib.shows, s.id) { repo.similarShows(lib.shows, s) }
+            if (similar.isNotEmpty()) Shelf("Benzer diziler") {
+                items(similar, key = { it.id }) { o ->
+                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, false, width = 110.dp) { nav.navigate("show/${o.id}") }
+                }
+            }
+        }
         item {
             InfoGroup(
                 listOfNotNull(

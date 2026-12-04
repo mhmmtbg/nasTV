@@ -180,6 +180,12 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     var showSearch by remember { mutableStateOf(false) }
     var showSync by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var postPlay by remember { mutableStateOf<com.mhmmtbg.nastv.data.Episode?>(null) }
+    var countdown by remember { mutableStateOf<Int?>(null) }
+    var upNextDismissed by remember(currentId) { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(PlayerFactory.sessionSpeed) }
+    var sleepUntil by remember { mutableStateOf<Long?>(null) }
+    var sleepEndOfItem by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var scrubAt by remember { mutableStateOf<Long?>(null) }
     var statLines by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -279,6 +285,14 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         resumeFrom = start
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        postPlay = null; countdown = null
+        // Bu dizi/film için daha önce seçilen ses dili hatırlanır
+        val langKey = p.show?.id ?: p.id
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguage(repo.itemPrefs(langKey).audioLang)
+            .build()
+        exo.setPlaybackSpeed(PlayerFactory.sessionSpeed)
         exo.setMediaItem(PlayerFactory.mediaItem(p, emptyList()), start)
         exo.prepare()
         exo.playWhenReady = true
@@ -343,7 +357,34 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         val d = exo.duration
         if (d > 0) repo.saveProgress(idState.value, d, d)
         val next = repo.nextEpisode(idState.value)
-        if (next != null) currentId = next.id else onBack()
+        when {
+            sleepEndOfItem -> onBack()
+            next == null -> onBack()
+            else -> {
+                // Uzun süredir kumandaya dokunulmadıysa (uyuyakalmış olabilir) otomatik oynatma yok
+                val idle = System.currentTimeMillis() - lastTouch > 2 * 60 * 60 * 1000L
+                postPlay = next
+                countdown = if (settings.autoNext && !idle) settings.nextCountdown.coerceAtLeast(1) else null
+                controls = false
+            }
+        }
+    }
+
+    LaunchedEffect(postPlay, countdown) {
+        val n = postPlay ?: return@LaunchedEffect
+        val c = countdown ?: return@LaunchedEffect
+        if (c <= 0) { postPlay = null; countdown = null; currentId = n.id; return@LaunchedEffect }
+        delay(1_000)
+        countdown = c - 1
+    }
+
+    // Uyku zamanlayıcısı
+    LaunchedEffect(sleepUntil) {
+        val t = sleepUntil ?: return@LaunchedEffect
+        delay((t - System.currentTimeMillis()).coerceAtLeast(0))
+        exo.pause(); saveNow()
+        sleepUntil = null
+        message = "Uyku zamanlayıcısı: oynatma durduruldu"
     }
     val matchRef = rememberUpdatedState(settings.matchFrameRate && tv)
     var matchedFor by remember { mutableStateOf<String?>(null) }
@@ -398,9 +439,12 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
     // TV: kontroller açıkken Geri tuşu önce onları kapatır
     val panelOpen = showTracks || showSync || showSearch || showSettings
+    val nextEp = remember(currentId) { repo.nextEpisode(currentId) }
+    val upNextVisible = nextEp != null && postPlay == null && !upNextDismissed && duration > 120_000 &&
+        (duration - position) in 1..25_000 && !panelOpen
     BackHandler(enabled = tv && controls && !panelOpen) { controls = false }
-    LaunchedEffect(controls, tv, panelOpen) {
-        if (!tv || panelOpen) return@LaunchedEffect
+    LaunchedEffect(controls, tv, panelOpen, upNextVisible, postPlay) {
+        if (!tv || panelOpen || upNextVisible || postPlay != null) return@LaunchedEffect
         delay(60)
         runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
     }
@@ -423,7 +467,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     Key.MediaPause -> { exo.pause(); controls = true; true }
                     Key.MediaFastForward -> { seekBy(30_000); tapFlash = true to System.nanoTime(); true }
                     Key.MediaRewind -> { seekBy(-30_000); tapFlash = false to System.nanoTime(); true }
-                    else -> if (controls || panelOpen) false else when (e.key) {
+                    else -> if (controls || panelOpen || postPlay != null || upNextVisible) false else when (e.key) {
                         Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
                         Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
@@ -761,6 +805,10 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
         if (showTracks) {
             TrackSheet(
+                    onAudioLang = { lang ->
+                        val key = playable?.show?.id ?: currentId
+                        repo.setItemPrefs(key, repo.itemPrefs(key).copy(audioLang = lang, updatedAt = System.currentTimeMillis()))
+                    },
                 player = exo,
                 external = extSubs,
                 activeExternal = activeExt,
@@ -795,6 +843,23 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 onDismiss = { showSync = false; touch() },
             )
         }
+        // Bitime az kala "Sıradaki bölüm" kartı
+        if (upNextVisible && nextEp != null) {
+            com.mhmmtbg.nastv.ui.UpNextCard(
+                nextEp, playable?.show,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = if (controls) 150.dp else 28.dp),
+                onPlay = { saveNow(); repo.saveProgress(currentId, duration, duration); currentId = nextEp.id },
+                onDismiss = { upNextDismissed = true },
+            )
+        }
+        postPlay?.let { n ->
+            com.mhmmtbg.nastv.ui.PostPlayOverlay(
+                n, playable?.show, countdown,
+                onPlay = { postPlay = null; countdown = null; currentId = n.id },
+                onCancel = { countdown = null },
+                onBack = { postPlay = null; onBack() },
+            )
+        }
         if (showStats && statLines.isNotEmpty()) {
             com.mhmmtbg.nastv.ui.StatsBox(statLines, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = if (controls) 96.dp else 24.dp))
         }
@@ -809,6 +874,23 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 onSubScale = { v -> Services.settings.update { it.copy(subScale = v) } },
                 zoom = zoom,
                 onZoom = { zoom = it },
+                speed = speed,
+                onSpeed = { v -> speed = v; PlayerFactory.sessionSpeed = v; exo.setPlaybackSpeed(v) },
+                sleepLabel = when {
+                    sleepEndOfItem -> "Bu bölüm/film bitince"
+                    sleepUntil != null -> "${((sleepUntil!! - System.currentTimeMillis()) / 60_000 + 1)} dk sonra"
+                    else -> null
+                },
+                onSleep = { mins ->
+                    when (mins) {
+                        0 -> { sleepUntil = null; sleepEndOfItem = false }
+                        -1 -> { sleepUntil = null; sleepEndOfItem = true }
+                        else -> { sleepEndOfItem = false; sleepUntil = System.currentTimeMillis() + mins * 60_000L }
+                    }
+                },
+                autoNext = settings.autoNext,
+                onAutoNext = { v -> Services.settings.update { it.copy(autoNext = v) } },
+                showAutoNext = playable?.isEpisode == true,
                 onDismiss = { showSettings = false; touch() },
             )
         }
@@ -819,6 +901,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 @Composable
 private fun TrackSheet(
     player: Player,
+    onAudioLang: (String?) -> Unit,
     external: List<PreparedSub>,
     activeExternal: PreparedSub?,
     onExternal: (PreparedSub) -> Unit,
@@ -841,6 +924,7 @@ private fun TrackSheet(
             .setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.index))
             .build()
         if (type == C.TRACK_TYPE_TEXT) onEmbedded()
+        if (type == C.TRACK_TYPE_AUDIO) onAudioLang(opt.group.getTrackFormat(opt.index).language)
         onDismiss()
     }
 

@@ -1,5 +1,7 @@
 package com.mhmmtbg.nastv.ui.tv
 
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -190,9 +192,19 @@ fun TvButton(
     }
 }
 
+/** Odak bu bloğun içine girince bloğun tamamını (başlık, kartlar, altındaki adlar) ekrana getirir. */
 @Composable
-fun TvShelf(title: String, content: LazyListScope.() -> Unit) {
-    Column {
+fun Modifier.revealOnFocus(): Modifier {
+    val r = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return this.bringIntoViewRequester(r).onFocusChanged {
+        if (it.hasFocus) scope.launch { kotlinx.coroutines.delay(40); runCatching { r.bringIntoView() } }
+    }
+}
+
+@Composable
+fun TvShelf(title: String, reveal: Boolean = false, content: LazyListScope.() -> Unit) {
+    Column(if (reveal) Modifier.revealOnFocus() else Modifier) {
         Txt(title, TvType.shelf, modifier = Modifier.padding(start = TvPad, bottom = 2.dp))
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
             LazyRow(

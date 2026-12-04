@@ -251,6 +251,12 @@ fun PersonalScreen(nav: NavHostController) {
             index += items.size
         }
     }
+    // Küçük resimleri arka planda sırayla hazırla; aşağı kaydırınca beklemeden görünsünler
+    LaunchedEffect(Unit) { Services.media.refreshIndex() }
+    LaunchedEffect(tab, list.size) {
+        delay(600)
+        Services.media.prefetch(list)
+    }
     if (tv) {
         LaunchedEffect(tab, list.isNotEmpty()) {
             delay(150)

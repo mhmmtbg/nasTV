@@ -142,6 +142,7 @@ data class ItemPrefs(
     val subDelayMs: Long = 0,
     val subRatio: Double = 1.0,
     val subFile: String? = null,
+    val audioLang: String? = null,
     val updatedAt: Long = 0,
 )
 

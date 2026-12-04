@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
@@ -663,9 +664,20 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
         }
         if (m.cast.isNotEmpty() || m.director != null) {
             Spacer(Modifier.height(26.dp))
-            TvShelf("Oyuncular ve ekip") {
+            TvShelf("Oyuncular ve ekip", reveal = true) {
                 m.director?.let { d -> item { TvPersonCard(d, "Yönetmen", null) } }
                 items(m.cast) { c -> TvPersonCard(c.name, c.character, c.profile) }
+            }
+        }
+        val similar = remember(lib.movies, m.id) { repo.similarMovies(lib.movies, m) }
+        if (similar.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            TvShelf("Benzer filmler", reveal = true) {
+                items(similar, key = { it.id }) { o ->
+                    TvPoster(o.displayTitle, o.displayYear?.toString(), o.poster, null, progress[o.id]?.watched == true) {
+                        nav.navigate("movie/${o.id}")
+                    }
+                }
             }
         }
         val info = listOfNotNull(
@@ -678,7 +690,15 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
             m.media?.subs?.takeIf { it.isNotEmpty() }?.let { "Altyazı" to it.joinToString(", ") },
             "Dosya" to m.fileName,
         )
-        Column(Modifier.padding(horizontal = TvPad, vertical = 18.dp)) {
+        // Bilgiler bölümü de odaklanabilir; böylece kumandayla sayfanın en altına inilebilir
+        var infoFocused by remember { mutableStateOf(false) }
+        Column(
+            Modifier.revealOnFocus().onFocusChanged { infoFocused = it.isFocused }.focusable()
+                .padding(horizontal = TvPad - 12.dp, vertical = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (infoFocused) p.fill else Color.Transparent)
+                .padding(12.dp),
+        ) {
             Txt("Bilgiler", TvType.shelf)
             Spacer(Modifier.height(8.dp))
             info.forEach { (k, v) ->
@@ -688,6 +708,7 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
                 }
             }
         }
+        Spacer(Modifier.height(40.dp))
     }
     AutoFocus(play)
 
@@ -745,23 +766,36 @@ fun TvShowDetail(nav: NavHostController, id: String) {
                     ) { nav.navigate("player/${upNext.id}") }
                     Spacer(Modifier.width(6.dp))
                 }
+                val seasonWatched = eps.isNotEmpty() && eps.all { progress[it.id]?.watched == true }
+                TvIconButton(Ico.CircleCheck, if (seasonWatched) "Sezon izlendi" else "Sezonu izledim", active = seasonWatched) {
+                    eps.forEach { repo.setWatched(it.id, !seasonWatched) }
+                }
                 TvIconButton(Ico.Pencil, "Eşleştir") { showMatch = true }
             }
         }
         Spacer(Modifier.height(22.dp))
         ChipRowTv(seasons.map { if (it == 0) "Özel" else "Sezon $it" }, seasons.indexOf(selSeason).coerceAtLeast(0)) { selSeason = seasons[it] }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
-            LazyRow(contentPadding = PaddingValues(horizontal = TvPad, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            LazyRow(Modifier.revealOnFocus(), contentPadding = PaddingValues(horizontal = TvPad, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 items(eps, key = { it.id }) { e -> TvEpisodeCard(e, progress[e.id]?.takeIf { it.inProgress }?.fraction, progress[e.id]?.watched == true) { nav.navigate("player/${e.id}") } }
             }
         }
         if (s.cast.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            TvShelf("Oyuncular") {
+            TvShelf("Oyuncular", reveal = true) {
                 items(s.cast) { c -> TvPersonCard(c.name, c.character, c.profile) }
             }
         }
-        Spacer(Modifier.height(30.dp))
+        val similarShows = remember(lib.shows, s.id) { repo.similarShows(lib.shows, s) }
+        if (similarShows.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            TvShelf("Benzer diziler", reveal = true) {
+                items(similarShows, key = { it.id }) { o ->
+                    TvPoster(o.displayTitle, o.displayYear?.toString(), o.poster, null, false) { nav.navigate("show/${o.id}") }
+                }
+            }
+        }
+        Spacer(Modifier.height(40.dp))
     }
     if (upNext != null) AutoFocus(play)
 

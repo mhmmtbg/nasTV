@@ -23,37 +23,43 @@ object DisplayMatch {
 
     fun fmtHz(r: Float): String = String.format(java.util.Locale.ROOT, "%.3f", r).trimEnd('0').trimEnd('.') + " Hz"
 
+    /** Ekran modunun test edilebilir özeti. */
+    data class ModeSpec(val id: Int, val width: Int, val height: Int, val refresh: Float)
+
+    /**
+     * Saf seçim mantığı: içerik mevcut moddan büyükse en yüksek çözünürlüğe çık, değilse mevcut çözünürlükte kal;
+     * yenileme hızı kare hızının tam katı olan en düşük hız. Değişiklik gerekmiyorsa null.
+     */
+    fun pick(modes: List<ModeSpec>, cur: ModeSpec, videoWidth: Int, videoHeight: Int, fps: Float): ModeSpec? {
+        if (modes.size <= 1) return null
+        val needBigger = videoHeight > cur.height + 16 || videoWidth > cur.width + 16
+        val maxArea = modes.maxOf { it.width * it.height }
+        val pool = modes.filter {
+            if (needBigger) it.width * it.height == maxArea else it.width == cur.width && it.height == cur.height
+        }.ifEmpty { return null }
+        val target = if (fps > 1f) {
+            pool.mapNotNull { m ->
+                val k = (m.refresh / fps).roundToInt()
+                if (k < 1) return@mapNotNull null
+                val err = abs(m.refresh - fps * k) / m.refresh
+                if (err < 0.002f) Triple(m, k, err) else null
+            }.sortedWith(compareBy({ it.second }, { it.third })).firstOrNull()?.first
+        } else null
+        val chosen = target ?: pool.minByOrNull { abs(it.refresh - cur.refresh) } ?: return null
+        return chosen.takeIf { it.id != cur.id }
+    }
+
     /** Uygun modu seçip uygular; seçilen modu döndürür (değişiklik yoksa null). */
     fun apply(activity: Activity, videoWidth: Int, videoHeight: Int, fps: Float): Display.Mode? {
         val d = display(activity) ?: return null
         val cur = d.mode
+        fun spec(m: Display.Mode) = ModeSpec(m.modeId, m.physicalWidth, m.physicalHeight, m.refreshRate)
         val modes = d.supportedModes.toList()
-        if (modes.size <= 1) return null
-
-        // Çözünürlük: içerik mevcut moddan büyükse en yüksek çözünürlüğe çık, değilse mevcut çözünürlükte kal
-        val needBigger = videoHeight > cur.physicalHeight + 16 || videoWidth > cur.physicalWidth + 16
-        val maxArea = modes.maxOf { it.physicalWidth * it.physicalHeight }
-        val sizeMatch: (Display.Mode) -> Boolean = if (needBigger) {
-            { it.physicalWidth * it.physicalHeight == maxArea }
-        } else {
-            { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
-        }
-        val pool = modes.filter(sizeMatch).ifEmpty { return null }
-
-        // Yenileme hızı: kare hızının tam katı olan en düşük hız (24 → 24/48, 23.976 → 23.976/47.95)
-        val target = if (fps > 1f) {
-            pool.mapNotNull { m ->
-                val k = (m.refreshRate / fps).roundToInt()
-                if (k < 1) return@mapNotNull null
-                val err = abs(m.refreshRate - fps * k) / m.refreshRate
-                if (err < 0.002f) Triple(m, k, err) else null
-            }.sortedWith(compareBy({ it.second }, { it.third })).firstOrNull()?.first
-        } else null
-        val chosen = target ?: pool.minByOrNull { abs(it.refreshRate - cur.refreshRate) } ?: return null
-        if (chosen.modeId == cur.modeId) return null
+        val chosen = pick(modes.map(::spec), spec(cur), videoWidth, videoHeight, fps) ?: return null
+        val mode = modes.firstOrNull { it.modeId == chosen.id } ?: return null
         val w = activity.window
-        w.attributes = w.attributes.apply { preferredDisplayModeId = chosen.modeId }
-        return chosen
+        w.attributes = w.attributes.apply { preferredDisplayModeId = mode.modeId }
+        return mode
     }
 
     fun reset(activity: Activity) {

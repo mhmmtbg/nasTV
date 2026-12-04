@@ -25,6 +25,8 @@ data class AppSettings(
     val personalRoots: List<String> = emptyList(),
     val gridCols: Int = 0,
     val matchFrameRate: Boolean = true,
+    val autoNext: Boolean = true,
+    val nextCountdown: Int = 10,
     val sharedUpdatedAt: Long = 0,
 ) {
     val configured: Boolean get() = host.isNotBlank() && share.isNotBlank()
@@ -72,6 +74,8 @@ class SettingsStore(context: Context) {
         personalRoots = str("personalRoots").split('\n').filter { it.isNotBlank() },
         gridCols = prefs.getInt("gridCols", 0),
         matchFrameRate = prefs.getBoolean("matchFrameRate", true),
+        autoNext = prefs.getBoolean("autoNext", true),
+        nextCountdown = prefs.getInt("nextCountdown", 10),
         sharedUpdatedAt = prefs.getLong("sharedUpdatedAt", 0L),
     )
 
@@ -93,6 +97,8 @@ class SettingsStore(context: Context) {
             .putString("personalRoots", c.personalRoots.joinToString("\n"))
             .putInt("gridCols", c.gridCols)
             .putBoolean("matchFrameRate", c.matchFrameRate)
+            .putBoolean("autoNext", c.autoNext)
+            .putInt("nextCountdown", c.nextCountdown)
             .putLong("sharedUpdatedAt", c.sharedUpdatedAt)
             .apply()
         _flow.value = c

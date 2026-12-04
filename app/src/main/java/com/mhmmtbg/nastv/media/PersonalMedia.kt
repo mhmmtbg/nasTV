@@ -31,24 +31,28 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
-/** Bir SMB dosyasını MediaMetadataRetriever'a rastgele erişimli kaynak olarak verir. */
-private class SmbMediaSource(private val raf: SmbRandomAccessFile) : MediaDataSource() {
+/**
+ * Bir SMB dosyasını MediaMetadataRetriever'a rastgele erişimli kaynak olarak verir.
+ * Çözücü çok sayıda küçük okuma yapar; her biri ağda ayrı bir gidiş-dönüş olmasın diye
+ * dosya 256 KB'lık bloklar halinde okunup son birkaç blok bellekte tutulur.
+ */
+internal class SmbMediaSource(private val raf: SmbRandomAccessFile) : MediaDataSource() {
     private val len = raf.length()
     override fun getSize(): Long = len
-
-    @Synchronized
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (position >= len) return -1
-        raf.seek(position)
-        val want = minOf(size.toLong(), len - position).toInt()
+    private val cache = BlockCache(len, 256 * 1024, 12) { pos, buf, n ->
+        raf.seek(pos)
         var total = 0
-        while (total < want) {
-            val r = raf.read(buffer, offset + total, want - total)
+        while (total < n) {
+            val r = raf.read(buf, total, n - total)
             if (r <= 0) break
             total += r
         }
-        return if (total == 0) -1 else total
+        total
     }
+
+    @Synchronized
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
+        cache.read(position, buffer, offset, size)
 
     override fun close() {
         runCatching { raf.close() }
@@ -67,7 +71,31 @@ class PersonalMedia(
 ) {
     private val thumbDir = File(context.cacheDir, "thumbs").apply { mkdirs() }
     private val fullDir = File(context.cacheDir, "full").apply { mkdirs() }
-    private val sem = Semaphore(if (MemoryBudget.lowRam(context)) 2 else 3)
+    private val sem = Semaphore(if (MemoryBudget.lowRam(context)) 3 else 4)
+    private val prefetchSem = Semaphore(1)
+
+    /** NAS'ta hazır bulunan küçük resimlerin adları (her dosya için ayrı ayrı sormamak için bir kez listelenir). */
+    @Volatile private var nasIndex: Set<String>? = null
+    private val indexLock = Mutex()
+
+    private suspend fun nasHas(name: String): Boolean {
+        val idx = nasIndex ?: indexLock.withLock {
+            nasIndex ?: runCatching { smb.list(repo.nasThumbDir()).map { it.name }.toHashSet() }
+                .getOrElse { HashSet() }.also { nasIndex = it }
+        }
+        return name in idx
+    }
+
+    /** Kişisel bölüm açılınca çağrılır: NAS dizini yeniden okunur (başka cihazın ürettikleri görünsün). */
+    fun refreshIndex() { nasIndex = null }
+
+    /** Ekranda olmayanların küçük resimlerini sırayla arka planda hazırlar (görünenler önceliklidir). */
+    suspend fun prefetch(items: List<PersonalItem>) {
+        for (p in items) {
+            if (cachedThumb(p) != null) continue
+            prefetchSem.withPermit { runCatching { thumb(p) } }
+        }
+    }
     private val fullLock = Mutex()
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val bg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,7 +115,7 @@ class PersonalMedia(
             sem.withPermit {
                 // 1) Başka bir cihaz üretmiş olabilir
                 val nasRel = repo.nasThumbDir() + "/$key.jpg"
-                runCatching { smb.readBytesOrNull(nasRel) }.getOrNull()?.let {
+                if (nasHas("$key.jpg")) runCatching { smb.readBytesOrNull(nasRel) }.getOrNull()?.let {
                     if (it.isNotEmpty()) {
                         local.writeBytes(it)
                         return@withPermit local

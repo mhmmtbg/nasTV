@@ -29,6 +29,7 @@ import jcifs.smb.SmbException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -189,72 +190,6 @@ class LibraryRepository(
 
     private fun nasDir(): String = (settings.current.basePath.trim('/') + "/.nastv").trim('/')
 
-    private fun mergeProgress(a: Map<String, Progress>, b: Map<String, Progress>): Map<String, Progress> {
-        val out = HashMap(a)
-        for ((k, v) in b) {
-            val cur = out[k]
-            if (cur == null || v.updatedAt > cur.updatedAt) out[k] = v
-        }
-        return out
-    }
-
-    private fun mergeItems(a: Map<String, ItemPrefs>, b: Map<String, ItemPrefs>): Map<String, ItemPrefs> {
-        val out = HashMap(a)
-        for ((k, v) in b) {
-            val cur = out[k]
-            if (cur == null || v.updatedAt > cur.updatedAt) out[k] = v
-        }
-        return out
-    }
-
-    private fun <T> pick(l: T?, r: T, lTried: Boolean, rTried: Boolean, lAt: Long, rAt: Long): T =
-        when {
-            l == null -> r
-            rTried && !lTried -> r
-            lTried && !rTried -> l
-            rAt >= lAt -> r
-            else -> l
-        }
-
-    /** Uzak kütüphaneyi yerelle birleştirir: aynı dosya için bilgisi daha dolu/yeni olan kazanır. */
-    private fun mergeLibrary(local: LibraryData, remote: LibraryData): LibraryData {
-        val lm = local.movies.associateBy { it.path }
-        val movies = LinkedHashMap<String, Movie>()
-        local.movies.forEach { movies[it.path] = it }
-        remote.movies.forEach { r ->
-            val l = lm[r.path]
-            val chosen = pick(l, r, l?.metaTried == true, r.metaTried, l?.metaAt ?: 0L, r.metaAt)
-            val subs = ((l?.localSubs ?: emptyList()) + r.localSubs).distinctBy { it.lang + it.nasCopy }
-            movies[r.path] = chosen.copy(localSubs = subs)
-        }
-        val ls = local.shows.associateBy { it.key }
-        val shows = LinkedHashMap<String, Show>()
-        local.shows.forEach { shows[it.key] = it }
-        remote.shows.forEach { r ->
-            val l = ls[r.key]
-            val chosen = pick(l, r, l?.metaTried == true, r.metaTried, l?.metaAt ?: 0L, r.metaAt)
-            val other = if (chosen === r) l else r
-            val otherEps = other?.episodes?.associateBy { it.path } ?: emptyMap()
-            val merged = chosen.episodes.map { e ->
-                val o = otherEps[e.path] ?: return@map e
-                e.copy(localSubs = (e.localSubs + o.localSubs).distinctBy { it.lang + it.nasCopy })
-            }
-            val extra = other?.episodes?.filter { o -> chosen.episodes.none { it.path == o.path } } ?: emptyList()
-            shows[r.key] = chosen.copy(episodes = (merged + extra).sortedWith(compareBy({ it.season }, { it.episode })))
-        }
-        val lp = local.personal.associateBy { it.id }
-        val personal = LinkedHashMap<String, PersonalItem>()
-        local.personal.forEach { personal[it.id] = it }
-        remote.personal.forEach { r ->
-            val l = lp[r.id]
-            personal[r.id] = if (l == null) r else l.copy(
-                taken = l.taken ?: r.taken, width = l.width ?: r.width, height = l.height ?: r.height,
-                durationMs = l.durationMs ?: r.durationMs, thumbKey = l.thumbKey ?: r.thumbKey,
-            )
-        }
-        return LibraryData(movies.values.toList(), shows.values.toList(), maxOf(local.lastScan, remote.lastScan), personal.values.toList())
-    }
-
     /** NAS'taki verileri okuyup yerelle birleştirir. */
     suspend fun pullFromNas() {
         withContext(Dispatchers.IO) {
@@ -268,15 +203,15 @@ class LibraryRepository(
                     }
                     smb.readTextOrNull("$dir/library.json")?.let {
                         val remote = LenientJson.decodeFromString(LibraryData.serializer(), it)
-                        _library.update { l -> mergeLibrary(l, remote) }
+                        _library.update { l -> SyncMerge.library(l, remote) }
                     }
                     smb.readTextOrNull("$dir/progress.json")?.let {
                         val remote = LenientJson.decodeFromString(progSerializer, it)
-                        _progress.update { l -> mergeProgress(l, remote) }
+                        _progress.update { l -> SyncMerge.progress(l, remote) }
                     }
                     smb.readTextOrNull("$dir/items.json")?.let {
                         val remote = LenientJson.decodeFromString(itemsSerializer, it)
-                        _items.update { l -> mergeItems(l, remote) }
+                        _items.update { l -> SyncMerge.items(l, remote) }
                     }
                     _sync.value = _sync.value.copy(lastSync = System.currentTimeMillis(), error = null)
                     pulledOnce = true
@@ -310,11 +245,11 @@ class LibraryRepository(
                     // Başka bir cihazın yazdığı ilerlemeyi ezmemek için önce birleştir
                     smb.readTextOrNull("$dir/progress.json")?.let {
                         runCatching { LenientJson.decodeFromString(progSerializer, it) }.getOrNull()
-                            ?.let { r -> _progress.update { l -> mergeProgress(l, r) } }
+                            ?.let { r -> _progress.update { l -> SyncMerge.progress(l, r) } }
                     }
                     smb.readTextOrNull("$dir/items.json")?.let {
                         runCatching { LenientJson.decodeFromString(itemsSerializer, it) }.getOrNull()
-                            ?.let { r -> _items.update { l -> mergeItems(l, r) } }
+                            ?.let { r -> _items.update { l -> SyncMerge.items(l, r) } }
                     }
                     smb.writeTextAtomic("$dir/library.json", LenientJson.encodeToString(LibraryData.serializer(), _library.value))
                     smb.writeTextAtomic("$dir/progress.json", LenientJson.encodeToString(progSerializer, _progress.value))
@@ -357,6 +292,15 @@ class LibraryRepository(
     // ---------- Sorgular ----------
 
     fun findPlayable(id: String): Playable? = findPlayableIn(_library.value, id)
+
+    /** "Benzer içerikler": ortak tür sayısına, aynı yönetmene ve puana göre sıralı (kütüphanedekiler arasından). */
+    fun similarMovies(all: List<Movie>, m: Movie, limit: Int = 15): List<Movie> =
+        Similarity.rank(all.filter { it.id != m.id && it.imdbId != null }, m.genres, m.director, m.cast.map { it.name }, limit,
+            genresOf = { it.genres }, directorOf = { it.director }, castOf = { it.cast.map { c -> c.name } }, ratingOf = { it.rating })
+
+    fun similarShows(all: List<com.mhmmtbg.nastv.data.Show>, s: com.mhmmtbg.nastv.data.Show, limit: Int = 15) =
+        Similarity.rank(all.filter { it.id != s.id && it.imdbId != null }, s.genres, null, s.cast.map { it.name }, limit,
+            genresOf = { it.genres }, directorOf = { null }, castOf = { it.cast.map { c -> c.name } }, ratingOf = { it.rating })
 
     fun findPlayableIn(lib: LibraryData, id: String): Playable? {
         lib.movies.firstOrNull { it.id == id }?.let { m ->
@@ -680,7 +624,7 @@ class LibraryRepository(
         val total = movies.size + shows.size
         if (total == 0) return@coroutineScope
         val done = AtomicInteger(0)
-        val sem = Semaphore(4)
+        val sem = Semaphore(6)
         fun tick() {
             val n = done.incrementAndGet()
             _scan.value = ScanState(true, "Bilgiler indiriliyor… $n / $total", n, total)
@@ -776,14 +720,8 @@ class LibraryRepository(
         return strList(d, plain)
     }
 
-    private fun ratingsFor(imdb: String, d: JsonObject?, im: com.mhmmtbg.nastv.net.ImdbInfo? = null): Map<String, String> {
-        val out = LinkedHashMap<String, String>()
-        (d?.s("imdbRating")?.takeIf { it.toDoubleOrNull()?.let { r -> r > 0 } == true }
-            ?: im?.rating?.let { String.format(java.util.Locale.ROOT, "%.1f", it) })?.let { out["imdb"] = it }
-        runCatching { meta.wikidataRatings(imdb) }.getOrNull()?.let { out.putAll(it) }
-        if ("mc" !in out) im?.metascore?.let { out["mc"] = it.toString() }
-        return out
-    }
+    private fun ratingsFor(d: JsonObject?, im: com.mhmmtbg.nastv.net.ImdbInfo?, wikidata: Map<String, String>?): Map<String, String> =
+        Ratings.merge(d?.s("imdbRating"), im?.rating, im?.metascore, wikidata)
 
     /**
      * Oyuncu listesi: Cinemeta sırası korunur, fotoğraflar IMDb'den eklenir. Hâlâ fotoğrafsız oyuncu çoksa
@@ -820,15 +758,25 @@ class LibraryRepository(
     private fun pickOverview(tr: String?, en: String?): String? =
         if (tr != null && tr.length >= 80) tr else en ?: tr
 
-    private fun enrichMovie(m: Movie): Movie {
+    private suspend fun enrichMovie(m: Movie): Movie = kotlinx.coroutines.coroutineScope {
+        enrichMovieInner(m, this)
+    }
+
+    private suspend fun enrichMovieInner(m: Movie, cs: kotlinx.coroutines.CoroutineScope): Movie {
         val hit = if (m.imdbId == null) findImdb("movie", m.parsedTitle, m.parsedYear) else null
         // Eşleşme bulunamadıysa birkaç gün sonra yeniden denenir
         val imdb = m.imdbId ?: hit?.imdbId ?: return m.copy(metaTried = true, metaAt = System.currentTimeMillis())
-        val d = runCatching { meta.meta("movie", imdb) }.getOrNull()
-        val im = runCatching { meta.imdbTitle(imdb) }.getOrNull()
+        // Kaynaklar aynı anda sorgulanır (sırayla beklemek yerine)
+        val dA = cs.async(Dispatchers.IO) { runCatching { meta.meta("movie", imdb) }.getOrNull() }
+        val imA = cs.async(Dispatchers.IO) { runCatching { meta.imdbTitle(imdb) }.getOrNull() }
+        val trA = cs.async(Dispatchers.IO) { runCatching { meta.turkish(imdb) }.getOrNull() }
+        val wdA = cs.async(Dispatchers.IO) { runCatching { meta.wikidataRatings(imdb) }.getOrNull() }
+        val d = dA.await()
+        val im = imA.await()
         // İki kaynak da yanıt vermediyse (ağ sorunu) bilgileri yarım kaydetme; sonraki açılışta yeniden denenir
         if (d == null && im == null) throw java.io.IOException("meta unavailable")
-        val tr = runCatching { meta.turkish(imdb) }.getOrNull()
+        val tr = trA.await()
+        val wd = wdA.await()
         val en = d?.s("name") ?: im?.title ?: hit?.title
         val desc = d?.s("description")?.takeIf { it.isNotBlank() } ?: im?.plot
         val cinCast = castOf(d)
@@ -854,21 +802,30 @@ class LibraryRepository(
             runtime = MetaClient.runtimeMinutes(d?.s("runtime")).takeIf { (it ?: 0) > 0 } ?: im?.runtime,
             genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }.ifEmpty { im?.genres ?: emptyList() }).map { MetaClient.trGenre(it) },
             cast = cast,
-            ratings = ratingsFor(imdb, d, im),
+            ratings = ratingsFor(d, im, wd),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
             metaVersion = META_VERSION,
         )
     }
 
-    private fun enrichShow(sh: Show): Show {
+    private suspend fun enrichShow(sh: Show): Show = kotlinx.coroutines.coroutineScope { enrichShowInner(sh, this) }
+
+    private suspend fun enrichShowInner(sh: Show, cs: kotlinx.coroutines.CoroutineScope): Show {
         val hit = if (sh.imdbId == null) findImdb("series", sh.parsedTitle, sh.parsedYear) else null
         val imdb = sh.imdbId ?: hit?.imdbId
             ?: return sh.copy(metaTried = true, metaAt = System.currentTimeMillis(), episodes = sh.episodes.map { it.copy(metaTried = true) })
-        val d = runCatching { meta.meta("series", imdb) }.getOrNull()
-        val im = runCatching { meta.imdbTitle(imdb) }.getOrNull()
+        val dA = cs.async(Dispatchers.IO) { runCatching { meta.meta("series", imdb) }.getOrNull() }
+        val imA = cs.async(Dispatchers.IO) { runCatching { meta.imdbTitle(imdb) }.getOrNull() }
+        val trA = cs.async(Dispatchers.IO) { runCatching { meta.turkish(imdb) }.getOrNull() }
+        val wdA = cs.async(Dispatchers.IO) { runCatching { meta.wikidataRatings(imdb) }.getOrNull() }
+        val tvA = cs.async(Dispatchers.IO) { runCatching { meta.tvmazeCast(imdb) }.getOrDefault(emptyList()) }
+        val d = dA.await()
+        val im = imA.await()
         if (d == null && im == null) throw java.io.IOException("meta unavailable")
-        val tr = runCatching { meta.turkish(imdb) }.getOrNull()
+        val tr = trA.await()
+        val wd = wdA.await()
+        val tvCast = tvA.await()
         val videos = HashMap<Pair<Int, Int>, JsonObject>()
         d?.arr("videos")?.objects()?.forEach { v ->
             val se = v.i("season") ?: return@forEach
@@ -899,13 +856,13 @@ class LibraryRepository(
             rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 } ?: im?.rating,
             genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }.ifEmpty { im?.genres ?: emptyList() }).map { MetaClient.trGenre(it) },
             cast = mergeCast(castOf(d), im?.cast ?: emptyList()) {
-                runCatching { meta.tvmazeCast(imdb) }.getOrDefault(emptyList())
+                tvCast
                     .ifEmpty { runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList()) }
             },
             writers = peopleOf(d, "writers", "Writers", "writer").ifEmpty { im?.writers ?: emptyList() }.take(4),
             country = d?.s("country") ?: im?.countries?.takeIf { it.isNotEmpty() }?.joinToString(", "),
             trailer = trailerOf(d),
-            ratings = ratingsFor(imdb, d, im),
+            ratings = ratingsFor(d, im, wd),
             status = d?.s("status"),
             metaTried = true,
             metaAt = System.currentTimeMillis(),

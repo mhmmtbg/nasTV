@@ -87,6 +87,17 @@ kotlin {
     }
 }
 
+android.testOptions {
+    // Birim testlerinde Android çağrıları hata vermesin (saf mantık test ediliyor)
+    unitTests.isReturnDefaultValues = true
+    unitTests.all {
+        it.testLogging {
+            events("passed", "failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.06.00")
     implementation(composeBom)
@@ -112,4 +123,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

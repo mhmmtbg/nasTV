@@ -53,6 +53,7 @@ data class Person(val name: String, val character: String?, val photo: String?)
 class MetaClient(private val http: OkHttpClient) {
 
     private val cinemeta = "https://v3-cinemeta.strem.io"
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(8) { r -> Thread(r, "meta").apply { isDaemon = true } }
 
     private fun getJson(url: String): JsonObject? {
         val req = Request.Builder().url(url)
@@ -96,7 +97,8 @@ class MetaClient(private val http: OkHttpClient) {
 
     /** IMDb'den özet, süre, tür, puan, Metacritic, yönetmen/senarist ve fotoğraflı oyuncu listesi. */
     fun imdbTitle(imdb: String): ImdbInfo? {
-        val core = runCatching {
+        // Dört sorgu aynı anda gönderilir
+        val coreF = pool.submit<JsonObject?> { runCatching {
             imdbGql(
                 """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
                     titleText { text } originalTitleText { text } releaseYear { year }
@@ -106,10 +108,10 @@ class MetaClient(private val http: OkHttpClient) {
                 } }""",
                 imdb,
             )
-        }.getOrNull()
-        val meta = runCatching {
+        }.getOrNull() }
+        val metaF = pool.submit<JsonObject?> { runCatching {
             imdbGql("""query T(${'$'}id: ID!) { title(id: ${'$'}id) { metacritic { metascore { score } } } }""", imdb)
-        }.getOrNull()
+        }.getOrNull() }
         val castQ = { withChars: Boolean ->
             imdbGql(
                 """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
@@ -121,8 +123,8 @@ class MetaClient(private val http: OkHttpClient) {
                 imdb,
             )
         }
-        val castObj = runCatching { castQ(true) }.getOrNull() ?: runCatching { castQ(false) }.getOrNull()
-        val crew = runCatching {
+        val castF = pool.submit<JsonObject?> { runCatching { castQ(true) }.getOrNull() ?: runCatching { castQ(false) }.getOrNull() }
+        val crewF = pool.submit<JsonObject?> { runCatching {
             imdbGql(
                 """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
                     directors: credits(first: 3, filter: { categories: ["director"] }) { edges { node { name { nameText { text } } } } }
@@ -130,7 +132,12 @@ class MetaClient(private val http: OkHttpClient) {
                 } }""",
                 imdb,
             )
-        }.getOrNull()
+        }.getOrNull() }
+        fun <T> java.util.concurrent.Future<T>.safe(): T? = runCatching { get(30, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+        val core = coreF.safe()
+        val meta = metaF.safe()
+        val castObj = castF.safe()
+        val crew = crewF.safe()
         if (core == null && castObj == null) return null
 
         fun names(o: JsonObject?, key: String): List<String> =
