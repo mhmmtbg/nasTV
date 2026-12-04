@@ -491,7 +491,11 @@ fun Sheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val translucent = LocalTranslucentSheets.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dimBehind = !translucent)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      if (translucent) {
+        val v = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect { (v.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0.15f) }
+      }
       CompositionLocalProvider(LocalPalette provides if (translucent) DarkPalette else LocalPalette.current) {
         val p = pal
         Column(
