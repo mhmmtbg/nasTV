@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -489,10 +490,13 @@ fun Sheet(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val p = pal
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val translucent = LocalTranslucentSheets.current
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dimBehind = !translucent)) {
+      CompositionLocalProvider(LocalPalette provides if (translucent) DarkPalette else LocalPalette.current) {
+        val p = pal
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(R16).background(p.group).padding(bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(R16)
+                .background(if (translucent) androidx.compose.ui.graphics.Color(0xD9141210) else p.group).padding(bottom = 8.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt(title, Type.title3, modifier = Modifier.weight(1f))
@@ -500,8 +504,12 @@ fun Sheet(
             }
             content()
         }
+      }
     }
 }
+
+/** Oynatıcı içinde açılan pencereler yarı saydam ve koyu olur. */
+val LocalTranslucentSheets = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
 fun EmptyState(title: String, text: String, icon: ImageVector? = null, action: String? = null, onAction: () -> Unit = {}) {

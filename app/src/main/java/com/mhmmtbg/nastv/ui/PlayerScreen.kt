@@ -179,6 +179,11 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     var showTracks by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showSync by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var scrubAt by remember { mutableStateOf<Long?>(null) }
+    var statLines by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    val stats = remember { com.mhmmtbg.nastv.player.PlaybackStats() }
     var resumeFrom by remember { mutableLongStateOf(0L) }
     var message by remember { mutableStateOf<String?>(null) }
     var hud by remember { mutableStateOf<Triple<ImageVector, String, Float?>?>(null) }
@@ -254,6 +259,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         onDispose {
             saveNow()
             exo.release()
+            activity?.let { runCatching { com.mhmmtbg.nastv.player.DisplayMatch.reset(it) } }
             ctrl?.show(WindowInsetsCompat.Type.systemBars())
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window?.let { w ->
@@ -305,10 +311,18 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             delay(250)
             position = exo.currentPosition
             duration = exo.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
-            if (controls && playing && !showTracks && !showSync && sliderDrag == null &&
+            if (controls && playing && !showTracks && !showSync && !showSettings && !showSearch && sliderDrag == null && scrubAt == null &&
                 System.currentTimeMillis() - lastTouch > 3_500
             ) controls = false
             if (++tick % 20 == 0 && exo.isPlaying) saveNow()
+        }
+    }
+
+    // Teknik bilgiler (saniyede bir)
+    LaunchedEffect(showStats) {
+        while (isActive && showStats) {
+            statLines = stats.lines(exo, activity?.let { com.mhmmtbg.nastv.player.DisplayMatch.describe(it) })
+            delay(1_000)
         }
     }
 
@@ -331,6 +345,9 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         val next = repo.nextEpisode(idState.value)
         if (next != null) currentId = next.id else onBack()
     }
+    val matchRef = rememberUpdatedState(settings.matchFrameRate && tv)
+    var matchedFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentId) { stats.reset() }
     DisposableEffect(exo) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -347,13 +364,27 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 badges = FormatBadges.of(tracks, p?.movie?.tags ?: p?.episode?.tags ?: emptyList())
             }
 
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                // TV'de görüntü modunu içeriğe uydur (çözünürlük + kare hızı); her dosyada bir kez
+                if (!matchRef.value || matchedFor == idState.value || videoSize.width <= 0) return
+                val act = activity ?: return
+                val fmt = exo.videoFormat ?: return
+                matchedFor = idState.value
+                runCatching {
+                    com.mhmmtbg.nastv.player.DisplayMatch.apply(act, fmt.width.takeIf { it > 0 } ?: videoSize.width, fmt.height.takeIf { it > 0 } ?: videoSize.height, fmt.frameRate)
+                }.getOrNull()?.let { m ->
+                    message = "Ekran ${m.physicalWidth}x${m.physicalHeight} · ${com.mhmmtbg.nastv.player.DisplayMatch.fmtHz(m.refreshRate)} moduna geçti"
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 buffering = false
                 message = "Oynatma hatası: ${error.errorCodeName}" + (error.cause?.message?.let { " – $it" } ?: "")
             }
         }
         exo.addListener(l)
-        onDispose { exo.removeListener(l) }
+        exo.addAnalyticsListener(stats)
+        onDispose { exo.removeListener(l); exo.removeAnalyticsListener(stats) }
     }
 
     fun seekBy(ms: Long) {
@@ -366,9 +397,10 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     }
 
     // TV: kontroller açıkken Geri tuşu önce onları kapatır
-    BackHandler(enabled = tv && controls && !showTracks && !showSync && !showSearch) { controls = false }
-    LaunchedEffect(controls, tv) {
-        if (!tv) return@LaunchedEffect
+    val panelOpen = showTracks || showSync || showSearch || showSettings
+    BackHandler(enabled = tv && controls && !panelOpen) { controls = false }
+    LaunchedEffect(controls, tv, panelOpen) {
+        if (!tv || panelOpen) return@LaunchedEffect
         delay(60)
         runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
     }
@@ -391,7 +423,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     Key.MediaPause -> { exo.pause(); controls = true; true }
                     Key.MediaFastForward -> { seekBy(30_000); tapFlash = true to System.nanoTime(); true }
                     Key.MediaRewind -> { seekBy(-30_000); tapFlash = false to System.nanoTime(); true }
-                    else -> if (controls) false else when (e.key) {
+                    else -> if (controls || panelOpen) false else when (e.key) {
                         Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
                         Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
@@ -504,7 +536,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         subText?.let { t ->
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 48.dp, end = 48.dp, bottom = if (controls) 104.dp else 26.dp),
+                    .padding(start = 48.dp, end = if (showSync || showTracks || showSettings) 400.dp else 48.dp, bottom = if (controls) (if (tv) 150.dp else 104.dp) else 26.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 val style = Type.body.copy(
@@ -552,52 +584,79 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         }
 
         // Kontroller (boş alanlardaki dokunuşlar alttaki el hareketi katmanına geçer)
-        if (controls && tv) {
-            Box(Modifier.fillMaxSize().background(Color(0x66000000)))
-            Column(Modifier.align(Alignment.TopStart).padding(horizontal = 48.dp, vertical = 32.dp)) {
-                Txt(playable?.title ?: "", Type.largeTitle, Color.White, maxLines = 1)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    playable?.subtitle?.let {
-                        Txt(it, Type.callout, Color(0xFFD5D0C6), maxLines = 1)
-                        Spacer(Modifier.width(12.dp))
+        if (controls && tv && !panelOpen) {
+            // Üstte ve altta yumuşak karartma; ortası açık kalır
+            Box(Modifier.fillMaxWidth().height(170.dp).align(Alignment.TopCenter).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent))))
+            Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))))
+            Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 44.dp, vertical = 26.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Txt(playable?.title ?: "", Type.title2, Color.White, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        playable?.subtitle?.let {
+                            Txt(it, Type.footnote, Color(0xFFD5D0C6), maxLines = 1)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        badges.take(5).forEach { b ->
+                            Box(
+                                Modifier.padding(end = 6.dp).clip(R6).background(white20)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) { Txt(b, Type.caption2, Color.White, maxLines = 1) }
+                        }
                     }
-                    badges.take(5).forEach { b ->
-                        Box(
-                            Modifier.padding(end = 6.dp).clip(R6).background(white20)
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                        ) { Txt(b, Type.caption, Color.White, maxLines = 1) }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    com.mhmmtbg.nastv.ui.tv.TvClock()
+                    if (duration > 0) {
+                        val end = remember(position / 30_000, duration) {
+                            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(System.currentTimeMillis() + (duration - position).coerceAtLeast(0)))
+                        }
+                        Txt("Bitiş $end", Type.caption, Color(0xFFD5D0C6))
                     }
                 }
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 48.dp, vertical = 32.dp)) {
-                ProgressBar(if (duration > 0) position.toFloat() / duration else 0f, height = 5.dp)
-                Spacer(Modifier.height(8.dp))
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 44.dp, end = 44.dp, bottom = 18.dp)) {
+                com.mhmmtbg.nastv.ui.TvScrubber(
+                    position = position, duration = duration,
+                    onSeek = { exo.seekTo(it); touch() },
+                    onActivity = { touch() },
+                    onScrub = { scrubAt = it },
+                )
                 Row {
-                    Txt(fmtTime(position), Type.subhead, Color.White)
+                    Txt(fmtTime(scrubAt ?: position), Type.footnote, Color.White)
                     Spacer(Modifier.weight(1f))
-                    Txt("−" + fmtTime((duration - position).coerceAtLeast(0)), Type.subhead, Color.White)
+                    Txt("−" + fmtTime((duration - (scrubAt ?: position)).coerceAtLeast(0)), Type.footnote, Color.White)
                 }
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvButton("10 sn", icon = Ico.Rewind) { seekBy(-10_000); touch() }
-                    TvButton(if (playing) "Duraklat" else "Oynat", Modifier.focusRequester(playFocus), icon = if (playing) Ico.Pause else Ico.Play, primary = true) {
-                        togglePlay(); touch()
-                    }
-                    TvButton("10 sn", icon = Ico.Forward) { seekBy(10_000); touch() }
-                    TvButton("Altyazı ve ses", icon = Ico.Captions) { showTracks = true; touch() }
-                    if (activeExt != null) TvButton("Zamanlama", icon = Ico.Clock) { showSync = true; touch() }
-                    TvButton(if (zoom) "Tüm görüntü" else "Doldur", icon = if (zoom) Ico.Shrink else Ico.Expand) { zoom = !zoom; touch() }
-                    if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
-                        TvButton("Sonraki bölüm", icon = Ico.Next) {
-                            saveNow()
-                            repo.nextEpisode(currentId)?.let { currentId = it.id }
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth()) {
+                    Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Top) {
+                        if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
+                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Next, "Sonraki bölüm") {
+                                saveNow()
+                                repo.nextEpisode(currentId)?.let { currentId = it.id }
+                            }
                         }
+                    }
+                    Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Top) {
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Rewind, "10 sn geri") { seekBy(-10_000); touch() }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(
+                            if (playing) Ico.Pause else Ico.Play, if (playing) "Duraklat" else "Oynat",
+                            Modifier.focusRequester(playFocus), big = true,
+                        ) { togglePlay(); touch() }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Forward, "10 sn ileri") { seekBy(10_000); touch() }
+                    }
+                    Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.Top) {
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Captions, "Altyazı ve ses", active = activeExt != null) { showTracks = true; touch() }
+                        if (activeExt != null) com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Clock, "Zamanlama") { showSync = true; touch() }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(if (zoom) Ico.Shrink else Ico.Expand, if (zoom) "Tüm görüntü" else "Doldur") { zoom = !zoom; touch() }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Gear, "Ayarlar") { showSettings = true; touch() }
                     }
                 }
             }
         }
 
-        if (controls && !tv) {
+        if (controls && !tv && !panelOpen) {
             Box(Modifier.fillMaxSize().background(Color(0x59000000)))
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -625,6 +684,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                 }
                 RoundIconButton(Ico.Captions, tint = Color.White, bg = white20) { showTracks = true; touch() }
+                Spacer(Modifier.width(10.dp))
+                RoundIconButton(Ico.Gear, tint = Color.White, bg = white20) { showSettings = true; touch() }
                 Spacer(Modifier.width(10.dp))
                 RoundIconButton(if (zoom) Ico.Shrink else Ico.Expand, tint = Color.White, bg = white20) {
                     zoom = !zoom; touch()
@@ -697,42 +758,62 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         if (playable == null) {
             Txt("Dosya kütüphanede bulunamadı", Type.body, Color.White, modifier = Modifier.align(Alignment.Center))
         }
-    }
 
-    if (showTracks) {
-        TrackSheet(
-            player = exo,
-            external = extSubs,
-            activeExternal = activeExt,
-            onExternal = { activateExternal(it); showTracks = false },
-            onEmbedded = { activateExternal(null); setPrefs(prefs.copy(subFile = null)) },
-            onOff = { activateExternal(null); disableEmbeddedText(); setPrefs(prefs.copy(subFile = "")) },
-            onSync = { showTracks = false; showSync = true },
-            onDismiss = { showTracks = false; touch() },
-            onSearch = { showTracks = false; showSearch = true },
-        )
-    }
-    if (showSearch) {
-        repo.findPlayable(currentId)?.let { p ->
-            SubtitleSearchSheet(p, onDismiss = { showSearch = false }) {
-                scope.launch {
-                    refreshExternal(autoSelect = false)
-                    extSubs.firstOrNull { it.lang == "tr" && it.label.contains("indirildi") }?.let { activateExternal(it) }
-                    setPrefs(prefs.copy(subDelayMs = 0, subRatio = 1.0))
-                    message = "Altyazı yüklendi"
+        if (showTracks) {
+            TrackSheet(
+                player = exo,
+                external = extSubs,
+                activeExternal = activeExt,
+                onExternal = { activateExternal(it); showTracks = false },
+                onEmbedded = { activateExternal(null); setPrefs(prefs.copy(subFile = null)) },
+                onOff = { activateExternal(null); disableEmbeddedText(); setPrefs(prefs.copy(subFile = "")) },
+                onSync = { showTracks = false; showSync = true },
+                onDismiss = { showTracks = false; touch() },
+                onSearch = { showTracks = false; showSearch = true },
+            )
+        }
+        if (showSearch) {
+            repo.findPlayable(currentId)?.let { p ->
+                androidx.compose.runtime.CompositionLocalProvider(LocalTranslucentSheets provides true) {
+                SubtitleSearchSheet(p, onDismiss = { showSearch = false }) {
+                    scope.launch {
+                        refreshExternal(autoSelect = false)
+                        extSubs.firstOrNull { it.lang == "tr" && it.label.contains("indirildi") }?.let { activateExternal(it) }
+                        setPrefs(prefs.copy(subDelayMs = 0, subRatio = 1.0))
+                        message = "Altyazı yüklendi"
+                    }
+                }
                 }
             }
         }
+        if (showSync) {
+            SubtitleSyncSheet(
+                cues = cues,
+                positionMs = { exo.currentPosition },
+                prefs = prefs,
+                onChange = { setPrefs(it) },
+                onDismiss = { showSync = false; touch() },
+            )
+        }
+        if (showStats && statLines.isNotEmpty()) {
+            com.mhmmtbg.nastv.ui.StatsBox(statLines, Modifier.align(Alignment.TopStart).padding(start = 24.dp, top = if (controls) 96.dp else 24.dp))
+        }
+        if (showSettings) {
+            com.mhmmtbg.nastv.ui.PlayerSettingsPanel(
+                matchFrameRate = settings.matchFrameRate,
+                onMatchFrameRate = { v -> Services.settings.update { it.copy(matchFrameRate = v) }; if (!v) activity?.let { com.mhmmtbg.nastv.player.DisplayMatch.reset(it) } else matchedFor = null },
+                canMatch = tv,
+                showStats = showStats,
+                onShowStats = { showStats = it },
+                subScale = settings.subScale,
+                onSubScale = { v -> Services.settings.update { it.copy(subScale = v) } },
+                zoom = zoom,
+                onZoom = { zoom = it },
+                onDismiss = { showSettings = false; touch() },
+            )
+        }
     }
-    if (showSync) {
-        SubtitleSyncSheet(
-            cues = cues,
-            positionMs = { exo.currentPosition },
-            prefs = prefs,
-            onChange = { setPrefs(it) },
-            onDismiss = { showSync = false; touch() },
-        )
-    }
+
 }
 
 @Composable
@@ -763,8 +844,8 @@ private fun TrackSheet(
         onDismiss()
     }
 
-    Sheet("Altyazı ve ses", onDismiss) {
-        LazyColumn(Modifier.heightIn(max = 520.dp)) {
+    SidePanel("Altyazı ve ses", onDismiss) {
+        LazyColumn(Modifier.weight(1f, fill = false)) {
             item { Txt("ALTYAZI", Type.footnote, p.label2, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp)) }
             item { OptionRow("Kapalı", activeExternal == null && embeddedOff) { onOff(); onDismiss() } }
             items(external) { s -> OptionRow(s.label, activeExternal == s) { onExternal(s) } }
@@ -822,47 +903,46 @@ private fun SubtitleSyncSheet(
     val ratios = listOf(1.0, 23.976 / 25.0, 25.0 / 23.976)
     val ratioIdx = ratios.indexOfFirst { abs(it - prefs.subRatio) < 0.0005 }.coerceAtLeast(0)
 
-    Sheet("Altyazı zamanlaması", onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
+    SidePanel("Altyazı zamanlaması", onDismiss, width = 340.dp, fullHeight = false) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt(fmtDelay(prefs.subDelayMs), Type.title1, modifier = Modifier.weight(1f))
+                Txt(fmtDelay(prefs.subDelayMs), Type.title2, modifier = Modifier.weight(1f))
                 if (prefs.subDelayMs != 0L || prefs.subRatio != 1.0) {
                     Pill("Sıfırla", primary = false) { onChange(prefs.copy(subDelayMs = 0, subRatio = 1.0)) }
                 }
             }
-            Txt("Altyazı konuşmadan önce çıkıyorsa artıya, sonra çıkıyorsa eksiye kaydır.", Type.footnote, p.label2)
-            Spacer(Modifier.height(12.dp))
+            Txt("Erken çıkıyorsa artıya, geç çıkıyorsa eksiye", Type.caption, p.label2)
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(-1000L to "−1", -100L to "−0,1", 100L to "+0,1", 1000L to "+1").forEach { (d, l) ->
                     Pill(l, primary = false, modifier = Modifier.weight(1f)) { onChange(prefs.copy(subDelayMs = prefs.subDelayMs + d)) }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Txt("Film ilerledikçe kayıyorsa", Type.footnote, p.label2)
+            Spacer(Modifier.height(12.dp))
+            Txt("Film ilerledikçe kayıyorsa", Type.caption, p.label2)
             Spacer(Modifier.height(6.dp))
             Segmented(listOf("Kayma yok", "Gitgide geç", "Gitgide erken"), ratioIdx, Modifier.fillMaxWidth()) {
                 onChange(prefs.copy(subRatio = ratios[it]))
             }
-            Spacer(Modifier.height(18.dp))
-            Txt("Hızlı eşleme", Type.headline)
-            Txt("Şu an duyduğun repliğe dokun; altyazı o ana oturur.", Type.footnote, p.label2)
+            Spacer(Modifier.height(12.dp))
+            Txt("Hızlı eşleme: şu an duyduğun repliği seç", Type.caption, p.label2)
         }
         Spacer(Modifier.height(6.dp))
         if (cues.isEmpty()) {
             Txt("Altyazı yükleniyor…", Type.body, p.label2, modifier = Modifier.padding(20.dp))
         } else {
-            LazyColumn(Modifier.heightIn(max = 280.dp)) {
+            LazyColumn(Modifier.heightIn(max = 190.dp)) {
                 items(nearby) { c ->
                     val shownAt = (c.start * prefs.subRatio).toLong() + prefs.subDelayMs
                     Row(
                         Modifier.fillMaxWidth().tap {
                             val delayMs = positionMs() - (c.start * prefs.subRatio).toLong()
                             onChange(prefs.copy(subDelayMs = delayMs))
-                        }.padding(horizontal = 20.dp, vertical = 10.dp),
+                        }.padding(horizontal = 16.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         Txt(fmtTime(shownAt), Type.footnote, if (shownAt <= now) p.accent else p.label3, modifier = Modifier.width(64.dp))
-                        Txt(c.text.replace('\n', ' '), Type.callout, p.label, maxLines = 2)
+                        Txt(c.text.replace('\n', ' '), Type.footnote, p.label, maxLines = 2)
                     }
                 }
             }

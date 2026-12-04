@@ -24,6 +24,7 @@ data class AppSettings(
     val excludedDirs: List<String> = emptyList(),
     val personalRoots: List<String> = emptyList(),
     val gridCols: Int = 0,
+    val matchFrameRate: Boolean = true,
     val sharedUpdatedAt: Long = 0,
 ) {
     val configured: Boolean get() = host.isNotBlank() && share.isNotBlank()
@@ -70,6 +71,7 @@ class SettingsStore(context: Context) {
         excludedDirs = str("excludedDirs").split('\n').filter { it.isNotBlank() },
         personalRoots = str("personalRoots").split('\n').filter { it.isNotBlank() },
         gridCols = prefs.getInt("gridCols", 0),
+        matchFrameRate = prefs.getBoolean("matchFrameRate", true),
         sharedUpdatedAt = prefs.getLong("sharedUpdatedAt", 0L),
     )
 
@@ -90,6 +92,7 @@ class SettingsStore(context: Context) {
             .putString("excludedDirs", c.excludedDirs.joinToString("\n"))
             .putString("personalRoots", c.personalRoots.joinToString("\n"))
             .putInt("gridCols", c.gridCols)
+            .putBoolean("matchFrameRate", c.matchFrameRate)
             .putLong("sharedUpdatedAt", c.sharedUpdatedAt)
             .apply()
         _flow.value = c
