@@ -556,13 +556,21 @@ fun TvSearch(nav: NavHostController) {
  */
 @Composable
 private fun TvDetailScaffold(image: String?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize().background(pal.bg)) {
         TvBackdrop(image, widthFraction = 0.8f)
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll,
+            LocalScrollTop provides { scope.launch { scroll.animateScrollTo(0) } },
+        ) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll), content = content)
         }
     }
 }
+
+/** Ayrıntı sayfasında üstteki düğmelere dönülünce sayfayı en başa kaydırır (başlık ve özet yeniden görünür). */
+private val LocalScrollTop = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 private fun DetailHeader(
@@ -576,7 +584,11 @@ private fun DetailHeader(
     buttons: @Composable () -> Unit,
 ) {
     val p = pal
-    Column(Modifier.padding(start = TvPad, end = TvPad, top = 54.dp).fillMaxWidth(0.52f)) {
+    val scrollTop = LocalScrollTop.current
+    Column(
+        Modifier.padding(start = TvPad, end = TvPad, top = 54.dp).fillMaxWidth(0.52f)
+            .onFocusChanged { if (it.hasFocus) scrollTop() },
+    ) {
         TitleArt(title, logo, 96.dp)
         if (original != null && !original.equals(title, true)) {
             Spacer(Modifier.height(4.dp))
