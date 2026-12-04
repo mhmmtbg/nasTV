@@ -12,6 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.mhmmtbg.nastv.ui.MediaInfoChips
+import com.mhmmtbg.nastv.ui.RatingsRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -89,13 +96,15 @@ import java.text.Collator
 import java.util.Locale
 
 private val TABS = listOf(
-    "home" to "Ana Sayfa",
-    "movies" to "Filmler",
-    "shows" to "Diziler",
-    "personal" to "Kişisel",
-    "search" to "Ara",
-    "settings" to "Ayarlar",
+    Triple("home", "Ana Sayfa", Ico.Home),
+    Triple("movies", "Filmler", Ico.Film),
+    Triple("shows", "Diziler", Ico.Tv),
+    Triple("personal", "Kişisel", Ico.Photo),
+    Triple("search", "Ara", Ico.Search),
+    Triple("settings", "Ayarlar", Ico.Gear),
 )
+
+private val RailWidth = 72.dp
 
 /** Odak verilebilir ilk öğeye kısa bir gecikmeyle odaklan. */
 @Composable
@@ -112,11 +121,10 @@ fun TvRoot() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route?.substringBefore('?')
-    val showBar = TABS.any { it.first == route }
+    val showBar = TABS.any { it.first == route } || route == "personalFolders" || route == "folders" || route == "hidden"
 
-    Column(Modifier.fillMaxSize().background(p.bg)) {
-        if (showBar) TvTopBar(nav, route)
-        Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize().background(p.bg)) {
+        Box(Modifier.fillMaxSize().padding(start = if (showBar) RailWidth else 0.dp)) {
             NavHost(nav, startDestination = "home") {
                 composable("home") { TvHome(nav) }
                 composable(
@@ -144,6 +152,7 @@ fun TvRoot() {
                 }
             }
         }
+        if (showBar) TvRail(nav, route)
     }
 }
 
@@ -151,27 +160,37 @@ fun TvRoot() {
 @Composable
 private fun TvNarrow(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(pal.bg), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.fillMaxWidth(0.62f)) { content() }
+        Box(Modifier.fillMaxWidth(0.6f)) { content() }
     }
 }
 
+/** Plex tarzı sol simge çubuğu: odak gelince genişleyip adları gösterir. */
 @Composable
-private fun TvTopBar(nav: NavHostController, current: String?) {
+private fun TvRail(nav: NavHostController, current: String?) {
     val p = pal
     val scan by Services.repo.scanState.collectAsState()
-    Row(
-        Modifier.fillMaxWidth().padding(start = TvPad, end = TvPad, top = 22.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    var focusedCount by remember { mutableIntStateOf(0) }
+    val open = focusedCount > 0
+    val width by androidx.compose.animation.core.animateDpAsState(if (open) 210.dp else RailWidth, label = "rail")
+    Column(
+        Modifier.fillMaxHeight().width(width)
+            .background(if (open) p.bg.copy(alpha = 0.96f) else p.bg)
+            .padding(vertical = 26.dp, horizontal = 12.dp)
+            .focusGroup(),
     ) {
-        TvLogo()
-        Spacer(Modifier.width(40.dp))
-        TABS.forEach { (r, label) ->
+        Box(Modifier.padding(start = 12.dp, bottom = 26.dp).height(24.dp)) {
+            if (open) TvLogo() else Glyph(Ico.Play, p.accent, 22.dp)
+        }
+        TABS.forEach { (r, label, icon) ->
             var f by remember { mutableStateOf(false) }
             val sel = current == r
             val src = remember { MutableInteractionSource() }
-            Box(
-                Modifier.padding(end = 8.dp)
-                    .onFocusChanged { f = it.isFocused }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    .onFocusChanged {
+                        if (it.isFocused != f) { focusedCount += if (it.isFocused) 1 else -1 }
+                        f = it.isFocused
+                    }
                     .clickable(interactionSource = src, indication = null) {
                         if (!sel) nav.navigate(r) {
                             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -179,29 +198,90 @@ private fun TvTopBar(nav: NavHostController, current: String?) {
                             restoreState = true
                         }
                     }
-                    .clip(CircleShape)
-                    .background(if (f) p.label else if (sel) p.fill else androidx.compose.ui.graphics.Color.Transparent)
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (f) p.label else Color.Transparent)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Txt(label, Type.headline, if (f) p.bg else if (sel) p.label else p.label2, maxLines = 1)
+                Glyph(icon, if (f) p.bg else if (sel) p.accent else p.label2, 22.dp)
+                if (open) {
+                    Spacer(Modifier.width(14.dp))
+                    Txt(label, Type.headline.copy(fontSize = 15.sp), if (f) p.bg else if (sel) p.label else p.label2, maxLines = 1)
+                }
             }
         }
         Spacer(Modifier.weight(1f))
         if (scan.running) {
-            Spinner(size = 16.dp)
-            Spacer(Modifier.width(8.dp))
-            Txt(scan.message, Type.footnote, p.label2, maxLines = 1)
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spinner(size = 16.dp)
+                if (open) {
+                    Spacer(Modifier.width(8.dp))
+                    Txt(scan.message, Type.caption, p.label2, maxLines = 2)
+                }
+            }
         }
     }
 }
 
 private data class Hero(
     val title: String,
+    val logo: String?,
     val meta: String,
     val overview: String?,
     val image: String?,
     val tags: List<String>,
+    val ratings: Map<String, String> = emptyMap(),
 )
+
+private fun movieHero(m: com.mhmmtbg.nastv.data.Movie, extra: String? = null) = Hero(
+    m.displayTitle, m.logo,
+    listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime), m.genres.take(2).joinToString(", ").ifBlank { null }, extra).joinToString("  ·  "),
+    m.overview, m.backdrop ?: m.poster, (m.media?.badges ?: m.tags).filter { it != "1080p" }, m.ratings.ifEmpty { m.rating?.let { mapOf("imdb" to fmtRating(it).orEmpty()) } ?: emptyMap() },
+)
+
+private fun showHero(s: com.mhmmtbg.nastv.data.Show, meta: String? = null, overview: String? = null, image: String? = null) = Hero(
+    s.displayTitle, s.logo,
+    meta ?: listOfNotNull(s.displayYear?.toString(), "${s.episodes.map { it.season }.distinct().size} sezon", s.genres.take(2).joinToString(", ").ifBlank { null }).joinToString("  ·  "),
+    overview ?: s.overview, image ?: s.backdrop ?: s.poster, emptyList(), s.ratings.ifEmpty { s.rating?.let { mapOf("imdb" to fmtRating(it).orEmpty()) } ?: emptyMap() },
+)
+
+/** Başlık: varsa film logosu, yoksa metin. */
+@Composable
+private fun TitleArt(title: String, logo: String?, maxHeight: androidx.compose.ui.unit.Dp = 84.dp) {
+    var failed by remember(logo) { mutableStateOf(logo == null) }
+    if (!failed) {
+        coil.compose.AsyncImage(
+            logo, title, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            alignment = Alignment.BottomStart,
+            onError = { failed = true },
+            modifier = Modifier.height(maxHeight).fillMaxWidth(0.8f),
+        )
+    } else {
+        Txt(title, TvType.hero, maxLines = 2)
+    }
+}
+
+@Composable
+private fun HeroInfo(h: Hero, overviewLines: Int = 3) {
+    val p = pal
+    Column {
+        TitleArt(h.title, h.logo)
+        Spacer(Modifier.height(10.dp))
+        Txt(h.meta, TvType.meta, p.label2, maxLines = 1)
+        if (h.ratings.isNotEmpty() || h.tags.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RatingsRow(h.ratings, Type.footnote)
+                if (h.ratings.isNotEmpty() && h.tags.isNotEmpty()) Spacer(Modifier.width(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { h.tags.take(4).forEach { TvTag(it) } }
+            }
+        }
+        h.overview?.let {
+            Spacer(Modifier.height(10.dp))
+            Txt(it, TvType.body, p.label2, maxLines = overviewLines)
+        }
+    }
+}
 
 @Composable
 fun TvHome(nav: NavHostController) {
@@ -211,6 +291,7 @@ fun TvHome(nav: NavHostController) {
     val progress by repo.progress.collectAsState()
     val settings by Services.settings.flow.collectAsState()
     val first = remember { FocusRequester() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
 
     val cont = remember(lib, progress) { repo.continueWatching(lib, progress) }
     val recentMovies = remember(lib) { lib.movies.sortedByDescending { it.addedAt }.take(25) }
@@ -230,7 +311,7 @@ fun TvHome(nav: NavHostController) {
             Spacer(Modifier.height(10.dp))
             Txt(
                 "Ağındaki NAS'ı bulup film ve dizilerini getireceğim. Telefonda kurduysan aynı NAS'ı seçmen yeterli; kütüphane, izleme durumu ve ayarlar oradan gelir.",
-                Type.body, p.label2, modifier = Modifier.fillMaxWidth(0.6f),
+                TvType.body, p.label2, modifier = Modifier.fillMaxWidth(0.6f),
             )
             Spacer(Modifier.height(24.dp))
             TvButton("NAS'ı bağla", Modifier.focusRequester(first), icon = Ico.Wifi, primary = true) { nav.navigate("setup") }
@@ -239,137 +320,115 @@ fun TvHome(nav: NavHostController) {
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // Odaklanan öğenin büyük önizlemesi
-        val h = hero
-        Row(
-            Modifier.fillMaxWidth().height(236.dp).padding(start = TvPad, end = TvPad, top = 8.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column(Modifier.weight(0.46f).padding(top = 12.dp, end = 32.dp)) {
-                if (h != null) {
-                    Txt(h.title, TvType.hero, maxLines = 2)
-                    Spacer(Modifier.height(8.dp))
-                    Txt(h.meta, Type.subhead, p.label2, maxLines = 1)
-                    if (h.tags.isNotEmpty()) {
+    Box(Modifier.fillMaxSize()) {
+        TvBackdrop(hero?.image)
+        Column(Modifier.fillMaxSize()) {
+            // Sabit yükseklikte bilgi alanı; raflar hep bunun altında kalır, üst üste binme olmaz
+            Box(Modifier.fillMaxWidth().height(232.dp).padding(start = TvPad, end = TvPad, top = 26.dp)) {
+                TvClock(Modifier.align(Alignment.TopEnd))
+                Box(Modifier.fillMaxWidth(0.5f).align(Alignment.BottomStart)) {
+                    val h = hero
+                    if (h != null) HeroInfo(h)
+                    else if (lib.movies.isEmpty() && lib.shows.isEmpty()) Column {
+                        Txt("Kütüphane hazırlanıyor", TvType.hero)
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { h.tags.take(4).forEach { TvTag(it) } }
+                        Txt("NAS taranıyor; ilk taramada bilgilerin indirilmesi biraz sürebilir.", TvType.body, p.label2)
                     }
-                    Spacer(Modifier.height(10.dp))
-                    h.overview?.let { Txt(it, Type.callout, p.label2, maxLines = 3) }
-                } else if (lib.movies.isEmpty() && lib.shows.isEmpty()) {
-                    Txt("Kütüphane hazırlanıyor", TvType.hero)
-                    Spacer(Modifier.height(8.dp))
-                    Txt("NAS taranıyor; ilk taramada bilgilerin indirilmesi biraz sürebilir.", Type.body, p.label2)
                 }
             }
-            Box(Modifier.weight(0.54f).aspectRatio(16f / 9f)) {
-                if (h != null) Artwork(h.image, h.title, Modifier.fillMaxSize(), R16)
-            }
-        }
+            val spec = remember(density) { shelfAlignSpec(with(density) { 34.dp.toPx() }) }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    var firstUsed = false
+                    fun firstMod(): Modifier = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
 
-        LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            var firstUsed = false
-            fun firstMod(): Modifier = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
-
-            if (cont.isNotEmpty()) {
-                val m0 = firstMod()
-                item {
-                    TvShelf("Kaldığın yerden") {
-                        itemsIndexed(cont, key = { _, it -> it.first.id }) { i, (pl, pr) ->
-                            val img = pl.episode?.still ?: pl.movie?.backdrop ?: pl.show?.backdrop
-                            TvWide(
-                                pl.title, (pl.episode?.let { "${it.code} · " } ?: "") + fmtRemaining(pr.duration - pr.position),
-                                img, pr.fraction, modifier = if (i == 0) m0 else Modifier,
-                                onFocus = {
-                                    hero = Hero(
-                                        pl.title, pl.subtitle ?: "", pl.episode?.overview ?: pl.movie?.overview ?: pl.show?.overview,
-                                        pl.movie?.backdrop ?: pl.show?.backdrop ?: img, pl.movie?.tags ?: pl.episode?.tags ?: emptyList(),
-                                    )
-                                },
-                            ) { nav.navigate("player/${pl.id}") }
+                    if (cont.isNotEmpty()) {
+                        val m0 = firstMod()
+                        item {
+                            TvShelf("Kaldığın yerden") {
+                                itemsIndexed(cont, key = { _, it -> it.first.id }) { i, (pl, pr) ->
+                                    val img = pl.episode?.still ?: pl.movie?.backdrop ?: pl.show?.backdrop
+                                    TvWide(
+                                        pl.title, (pl.episode?.let { "${it.code} · " } ?: "") + fmtRemaining(pr.duration - pr.position),
+                                        img, pr.fraction, modifier = if (i == 0) m0 else Modifier,
+                                        onFocus = {
+                                            hero = when {
+                                                pl.movie != null -> movieHero(pl.movie)
+                                                pl.show != null -> showHero(pl.show, pl.subtitle, pl.episode?.overview)
+                                                else -> Hero(pl.title, null, pl.subtitle ?: "", null, img, emptyList())
+                                            }
+                                        },
+                                    ) { nav.navigate("player/${pl.id}") }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            if (recentMovies.isNotEmpty()) {
-                val m0 = firstMod()
-                item {
-                    TvShelf("Yeni eklenen filmler") {
-                        itemsIndexed(recentMovies, key = { _, it -> it.id }) { i, m ->
-                            val pr = progress[m.id]
-                            TvPoster(
-                                m.displayTitle, m.displayYear?.toString(), m.poster,
-                                pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true,
-                                modifier = if (i == 0) m0 else Modifier,
-                                onFocus = {
-                                    hero = Hero(
-                                        m.displayTitle,
-                                        listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime), fmtRating(m.rating)?.let { "IMDb $it" }, m.genres.take(2).joinToString(", ").ifBlank { null }).joinToString("  ·  "),
-                                        m.overview, m.backdrop, m.tags.filter { it != "1080p" },
-                                    )
-                                },
-                            ) { nav.navigate("movie/${m.id}") }
+                    if (recentMovies.isNotEmpty()) {
+                        val m0 = firstMod()
+                        item {
+                            TvShelf("Yeni eklenen filmler") {
+                                itemsIndexed(recentMovies, key = { _, it -> it.id }) { i, m ->
+                                    val pr = progress[m.id]
+                                    TvPoster(
+                                        m.displayTitle, m.displayYear?.toString(), m.poster,
+                                        pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true,
+                                        modifier = if (i == 0) m0 else Modifier,
+                                        onFocus = { hero = movieHero(m) },
+                                    ) { nav.navigate("movie/${m.id}") }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            if (recentEps.isNotEmpty()) {
-                val m0 = firstMod()
-                item {
-                    TvShelf("Yeni bölümler") {
-                        itemsIndexed(recentEps, key = { _, it -> it.second.id }) { i, (s, e) ->
-                            TvWide(
-                                s.displayTitle, "${e.code} · ${e.displayTitle}", e.still ?: s.backdrop,
-                                progress[e.id]?.takeIf { it.inProgress }?.fraction,
-                                modifier = if (i == 0) m0 else Modifier,
-                                onFocus = {
-                                    hero = Hero(s.displayTitle, "${e.code} · ${e.displayTitle}", e.overview ?: s.overview, s.backdrop ?: e.still, e.tags)
-                                },
-                            ) { nav.navigate("show/${s.id}") }
+                    if (recentEps.isNotEmpty()) {
+                        val m0 = firstMod()
+                        item {
+                            TvShelf("Yeni bölümler") {
+                                itemsIndexed(recentEps, key = { _, it -> it.second.id }) { i, (s, e) ->
+                                    TvWide(
+                                        s.displayTitle, "${e.code} · ${e.displayTitle}", e.still ?: s.backdrop,
+                                        progress[e.id]?.takeIf { it.inProgress }?.fraction,
+                                        modifier = if (i == 0) m0 else Modifier,
+                                        onFocus = { hero = showHero(s, "${e.code} · ${e.displayTitle}", e.overview) },
+                                    ) { nav.navigate("show/${s.id}") }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            if (shows.isNotEmpty()) item {
-                TvShelf("Diziler") {
-                    items(shows, key = { it.id }) { s ->
-                        TvPoster(
-                            s.displayTitle, "${s.episodes.size} bölüm", s.poster, null, false,
-                            onFocus = {
-                                hero = Hero(
-                                    s.displayTitle,
-                                    listOfNotNull(s.displayYear?.toString(), "${s.episodes.map { it.season }.distinct().size} sezon", fmtRating(s.rating)?.let { "IMDb $it" }).joinToString("  ·  "),
-                                    s.overview, s.backdrop, emptyList(),
-                                )
-                            },
-                        ) { nav.navigate("show/${s.id}") }
+                    if (shows.isNotEmpty()) item {
+                        TvShelf("Diziler") {
+                            items(shows, key = { it.id }) { s ->
+                                TvPoster(
+                                    s.displayTitle, "${s.episodes.size} bölüm", s.poster, null, false,
+                                    onFocus = { hero = showHero(s) },
+                                ) { nav.navigate("show/${s.id}") }
+                            }
+                        }
                     }
-                }
-            }
-            if (top.isNotEmpty()) item {
-                TvShelf("Yüksek puanlılar") {
-                    items(top, key = { it.id }) { m ->
-                        TvPoster(
-                            m.displayTitle, fmtRating(m.rating)?.let { "IMDb $it" }, m.poster, null, progress[m.id]?.watched == true,
-                            onFocus = { hero = Hero(m.displayTitle, listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime)).joinToString("  ·  "), m.overview, m.backdrop, m.tags.filter { it != "1080p" }) },
-                        ) { nav.navigate("movie/${m.id}") }
+                    if (top.isNotEmpty()) item {
+                        TvShelf("Yüksek puanlılar") {
+                            items(top, key = { it.id }) { m ->
+                                TvPoster(
+                                    m.displayTitle, fmtRating(m.rating)?.let { "IMDb $it" }, m.poster, null, progress[m.id]?.watched == true,
+                                    onFocus = { hero = movieHero(m) },
+                                ) { nav.navigate("movie/${m.id}") }
+                            }
+                        }
                     }
-                }
-            }
-            genres.forEach { g ->
-                val list = lib.movies.filter { g in it.genres }.sortedByDescending { it.rating ?: 0.0 }.take(25)
-                if (list.size >= 3) item {
-                    TvShelf(g) {
-                        items(list, key = { it.id }) { m ->
-                            TvPoster(
-                                m.displayTitle, m.displayYear?.toString(), m.poster, null, progress[m.id]?.watched == true,
-                                onFocus = { hero = Hero(m.displayTitle, listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime), g).joinToString("  ·  "), m.overview, m.backdrop, m.tags.filter { it != "1080p" }) },
-                            ) { nav.navigate("movie/${m.id}") }
+                    genres.forEach { g ->
+                        val list = lib.movies.filter { g in it.genres }.sortedByDescending { it.rating ?: 0.0 }.take(25)
+                        if (list.size >= 3) item {
+                            TvShelf(g) {
+                                items(list, key = { it.id }) { m ->
+                                    TvPoster(
+                                        m.displayTitle, m.displayYear?.toString(), m.poster, null, progress[m.id]?.watched == true,
+                                        onFocus = { hero = movieHero(m) },
+                                    ) { nav.navigate("movie/${m.id}") }
+                                }
+                            }
                         }
                     }
                 }
@@ -414,9 +473,9 @@ fun TvLibrary(nav: NavHostController, movies: Boolean, initialGenre: String?) {
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        contentPadding = PaddingValues(start = TvPad, end = TvPad, top = 8.dp, bottom = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(26.dp),
+        columns = GridCells.Adaptive(124.dp),
+        contentPadding = PaddingValues(start = TvPad, end = TvPad, top = 26.dp, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -424,7 +483,7 @@ fun TvLibrary(nav: NavHostController, movies: Boolean, initialGenre: String?) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Txt(if (movies) "Filmler" else "Diziler", TvType.hero, modifier = Modifier.weight(1f))
-                    Segmented(listOf("Yeni", "A–Z", "Yıl", "Puan"), sort, Modifier.width(380.dp)) { sort = it }
+                    Segmented(listOf("Yeni", "A–Z", "Yıl", "Puan"), sort, Modifier.width(340.dp)) { sort = it }
                 }
                 if (genres.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
@@ -440,7 +499,7 @@ fun TvLibrary(nav: NavHostController, movies: Boolean, initialGenre: String?) {
             val e = list[i]
             TvPoster(
                 e.title, e.sub, e.poster, e.prog, e.watched,
-                width = 150.dp, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                width = 124.dp, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
             ) { nav.navigate(e.route) }
         }
     }
@@ -467,9 +526,9 @@ fun TvSearch(nav: NavHostController) {
         }
     }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        contentPadding = PaddingValues(start = TvPad, end = TvPad, top = 8.dp, bottom = 40.dp),
-        horizontalArrangement = Arrangement.spacedBy(26.dp),
+        columns = GridCells.Adaptive(124.dp),
+        contentPadding = PaddingValues(start = TvPad, end = TvPad, top = 26.dp, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -491,33 +550,52 @@ fun TvSearch(nav: NavHostController) {
 
 // ---------------- Ayrıntı ekranları ----------------
 
+/**
+ * Plex tarzı ayrıntı düzeni: arka planda tam genişlikte görsel, solda logo/başlık, bilgiler, puanlar,
+ * dosya özellikleri ve düğmeler. Odak "Oynat"a geldiğinde sayfa kaymaz (en az kaydırma).
+ */
 @Composable
-private fun TvDetailTop(
+private fun TvDetailScaffold(image: String?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().background(pal.bg)) {
+        TvBackdrop(image, widthFraction = 0.8f)
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
+        }
+    }
+}
+
+@Composable
+private fun DetailHeader(
     title: String,
+    logo: String?,
     original: String?,
     meta: String,
-    tags: List<String>,
+    ratings: Map<String, String>,
     overview: String?,
-    image: String?,
+    chips: @Composable () -> Unit,
     buttons: @Composable () -> Unit,
 ) {
     val p = pal
-    Row(Modifier.fillMaxWidth().padding(start = TvPad, end = TvPad, top = 32.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(0.5f).padding(end = 36.dp)) {
-            Txt(title, TvType.hero, maxLines = 2)
-            if (original != null && !original.equals(title, true)) Txt(original, Type.subhead, p.label2, maxLines = 1)
-            Spacer(Modifier.height(10.dp))
-            Txt(meta, Type.subhead, p.label2, maxLines = 1)
-            if (tags.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { tags.forEach { TvTag(it) } }
-            }
-            Spacer(Modifier.height(14.dp))
-            overview?.let { Txt(it, Type.callout, p.label, maxLines = 6) }
-            Spacer(Modifier.height(22.dp))
-            buttons()
+    Column(Modifier.padding(start = TvPad, end = TvPad, top = 54.dp).fillMaxWidth(0.52f)) {
+        TitleArt(title, logo, 96.dp)
+        if (original != null && !original.equals(title, true)) {
+            Spacer(Modifier.height(4.dp))
+            Txt(original, Type.footnote, p.label3, maxLines = 1)
         }
-        Box(Modifier.weight(0.5f).aspectRatio(16f / 9f)) { Artwork(image, title, Modifier.fillMaxSize(), R16) }
+        Spacer(Modifier.height(12.dp))
+        Txt(meta, TvType.meta, p.label2, maxLines = 1)
+        if (ratings.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            RatingsRow(ratings, Type.subhead)
+        }
+        Spacer(Modifier.height(12.dp))
+        chips()
+        overview?.let {
+            Spacer(Modifier.height(14.dp))
+            Txt(it, TvType.body, p.label, maxLines = 5)
+        }
+        Spacer(Modifier.height(20.dp))
+        buttons()
     }
 }
 
@@ -536,35 +614,44 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
     val pr = progress[id]
     val resumable = pr?.inProgress == true
     val hasTr = m.localSubs.isNotEmpty() || m.subs.any { it.lang == "tr" }
-    LaunchedEffect(m.id) { repo.findPlayable(m.id)?.let { Services.subs.prefetch(it) } }
+    LaunchedEffect(m.id) {
+        repo.findPlayable(m.id)?.let { pl ->
+            launch { Services.subs.prefetch(pl) }
+            launch { Services.probe.probe(pl) }
+        }
+    }
 
-    Column(Modifier.fillMaxSize().background(p.bg).verticalScroll(rememberScrollState())) {
-        TvDetailTop(
-            m.displayTitle, m.originalTitle,
-            listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime), fmtRating(m.rating)?.let { "IMDb $it" }, m.genres.take(3).joinToString(", ").ifBlank { null }).joinToString("  ·  "),
-            m.tags.filter { it != "1080p" }, m.overview, m.backdrop ?: m.poster,
+    TvDetailScaffold(m.backdrop ?: m.poster) {
+        DetailHeader(
+            m.displayTitle, m.logo, m.originalTitle,
+            listOfNotNull(m.displayYear?.toString(), fmtRuntime(m.runtime), m.genres.take(3).joinToString(", ").ifBlank { null }, m.director?.let { "Yön. $it" }).joinToString("  ·  "),
+            m.ratings.ifEmpty { m.rating?.let { mapOf("imdb" to fmtRating(it).orEmpty()) } ?: emptyMap() },
+            m.overview,
+            chips = { MediaInfoChips(m.media, m.tags, if (hasTr) "Türkçe (harici)" else null) },
         ) {
             if (resumable) {
-                ProgressBar(pr!!.fraction, Modifier.width(320.dp), height = 4.dp)
-                Spacer(Modifier.height(6.dp))
-                Txt(fmtRemaining(pr.duration - pr.position), Type.caption, p.label2)
-                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ProgressBar(pr!!.fraction, Modifier.width(220.dp), height = 3.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Txt(fmtRemaining(pr.duration - pr.position), Type.caption, p.label2)
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TvButton(
-                    if (resumable) "Devam et · ${fmtTime(pr!!.position)}" else "Oynat",
+                    if (resumable) "Devam et" else "Oynat",
                     Modifier.focusRequester(play), icon = Ico.Play, primary = true,
                 ) { nav.navigate("player/${m.id}") }
-                if (resumable) TvButton("Baştan", icon = Ico.Refresh) { repo.clearProgress(m.id); nav.navigate("player/${m.id}") }
-                TvButton(if (hasTr) "Altyazı ✓" else "Altyazı", icon = Ico.Captions) { showSubs = true }
-                TvButton(if (pr?.watched == true) "İzlendi" else "İzlemedim", icon = Ico.CircleCheck) { repo.setWatched(m.id, pr?.watched != true) }
-                TvButton("Eşleştir", icon = Ico.Pencil) { showMatch = true }
+                Spacer(Modifier.width(6.dp))
+                if (resumable) TvIconButton(Ico.Refresh, "Baştan") { repo.clearProgress(m.id); nav.navigate("player/${m.id}") }
+                TvIconButton(Ico.Captions, if (hasTr) "Altyazı ✓" else "Altyazı", active = hasTr) { showSubs = true }
+                TvIconButton(Ico.CircleCheck, if (pr?.watched == true) "İzlendi" else "İzledim", active = pr?.watched == true) { repo.setWatched(m.id, pr?.watched != true) }
+                TvIconButton(Ico.Pencil, "Eşleştir") { showMatch = true }
             }
         }
         if (m.cast.isNotEmpty() || m.director != null) {
-            Spacer(Modifier.height(30.dp))
-            Txt("Oyuncular ve ekip", TvType.shelf, modifier = Modifier.padding(start = TvPad))
-            LazyRow(contentPadding = PaddingValues(horizontal = TvPad, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Spacer(Modifier.height(26.dp))
+            TvShelf("Oyuncular ve ekip") {
                 m.director?.let { d -> item { TvPersonCard(d, "Yönetmen", null) } }
                 items(m.cast) { c -> TvPersonCard(c.name, c.character, c.profile) }
             }
@@ -574,13 +661,18 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
             m.released?.let { "Vizyon" to formatDate(it) },
             m.country?.let { "Ülke" to it },
             m.awards?.let { "Ödüller" to it },
+            m.media?.video?.let { "Görüntü" to it },
+            m.media?.audio?.takeIf { it.isNotEmpty() }?.let { "Ses" to it.joinToString("\n") },
+            m.media?.subs?.takeIf { it.isNotEmpty() }?.let { "Altyazı" to it.joinToString(", ") },
             "Dosya" to m.fileName,
         )
-        Column(Modifier.padding(horizontal = TvPad, vertical = 20.dp)) {
+        Column(Modifier.padding(horizontal = TvPad, vertical = 18.dp)) {
+            Txt("Bilgiler", TvType.shelf)
+            Spacer(Modifier.height(8.dp))
             info.forEach { (k, v) ->
-                Row(Modifier.padding(vertical = 4.dp)) {
-                    Txt(k, Type.subhead, p.label3, modifier = Modifier.width(120.dp))
-                    Txt(v, Type.subhead, p.label2, maxLines = 2)
+                Row(Modifier.padding(vertical = 3.dp)) {
+                    Txt(k, Type.footnote, p.label3, modifier = Modifier.width(110.dp))
+                    Txt(v, Type.footnote, p.label2, maxLines = 4, modifier = Modifier.fillMaxWidth(0.7f))
                 }
             }
         }
@@ -612,43 +704,54 @@ fun TvShowDetail(nav: NavHostController, id: String) {
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(s, selSeason) { s.episodes.filter { it.season == selSeason }.sortedBy { it.episode } }
     val seen = s.episodes.count { progress[it.id]?.watched == true }
-    LaunchedEffect(upNext?.id) { upNext?.let { e -> repo.findPlayable(e.id)?.let { Services.subs.prefetch(it) } } }
+    LaunchedEffect(upNext?.id) {
+        upNext?.let { e ->
+            repo.findPlayable(e.id)?.let { pl ->
+                launch { Services.subs.prefetch(pl) }
+                launch { Services.probe.probe(pl) }
+            }
+        }
+    }
 
-    Column(Modifier.fillMaxSize().background(p.bg).verticalScroll(rememberScrollState())) {
-        TvDetailTop(
-            s.displayTitle, s.originalTitle,
+    TvDetailScaffold(s.backdrop ?: s.poster) {
+        DetailHeader(
+            s.displayTitle, s.logo, s.originalTitle,
             listOfNotNull(
-                s.displayYear?.toString(), "${seasons.size} sezon", fmtRating(s.rating)?.let { "IMDb $it" },
+                s.displayYear?.toString(), "${seasons.size} sezon", s.genres.take(2).joinToString(", ").ifBlank { null },
                 if (seen > 0) "$seen/${s.episodes.size} izlendi" else null,
             ).joinToString("  ·  "),
-            emptyList(), s.overview, s.backdrop ?: s.poster,
+            s.ratings.ifEmpty { s.rating?.let { mapOf("imdb" to fmtRating(it).orEmpty()) } ?: emptyMap() },
+            s.overview,
+            chips = { upNext?.let { e -> MediaInfoChips(e.media, e.tags, if (e.localSubs.isNotEmpty() || e.subs.any { it.lang == "tr" }) "Türkçe (harici)" else null) } },
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (upNext != null) {
                     val upPr = progress[upNext.id]
                     TvButton(
                         (if (upPr?.inProgress == true) "Devam et · " else "Oynat · ") + upNext.code,
                         Modifier.focusRequester(play), icon = Ico.Play, primary = true,
                     ) { nav.navigate("player/${upNext.id}") }
+                    Spacer(Modifier.width(6.dp))
                 }
-                TvButton("Eşleştir", icon = Ico.Pencil) { showMatch = true }
+                TvIconButton(Ico.Pencil, "Eşleştir") { showMatch = true }
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(22.dp))
         ChipRowTv(seasons.map { if (it == 0) "Özel" else "Sezon $it" }, seasons.indexOf(selSeason).coerceAtLeast(0)) { selSeason = seasons[it] }
-        LazyRow(contentPadding = PaddingValues(horizontal = TvPad, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            items(eps, key = { it.id }) { e -> TvEpisodeCard(e, progress[e.id]?.takeIf { it.inProgress }?.fraction, progress[e.id]?.watched == true) { nav.navigate("player/${e.id}") } }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
+            LazyRow(contentPadding = PaddingValues(horizontal = TvPad, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(eps, key = { it.id }) { e -> TvEpisodeCard(e, progress[e.id]?.takeIf { it.inProgress }?.fraction, progress[e.id]?.watched == true) { nav.navigate("player/${e.id}") } }
+            }
         }
         if (s.cast.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Txt("Oyuncular", TvType.shelf, modifier = Modifier.padding(start = TvPad))
-            LazyRow(contentPadding = PaddingValues(horizontal = TvPad, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Spacer(Modifier.height(8.dp))
+            TvShelf("Oyuncular") {
                 items(s.cast) { c -> TvPersonCard(c.name, c.character, c.profile) }
             }
         }
         Spacer(Modifier.height(30.dp))
     }
-    AutoFocus(play)
+    if (upNext != null) AutoFocus(play)
 
     if (showMatch) RematchSheet("series", s.parsedTitle, onDismiss = { showMatch = false }) { imdb ->
         scope.launch { runCatching { repo.rematchShow(s.id, imdb) } }
@@ -664,16 +767,16 @@ private fun ChipRowTv(options: List<String>, selected: Int, onSelect: (Int) -> U
 private fun TvEpisodeCard(e: Episode, fraction: Float?, watched: Boolean, onClick: () -> Unit) {
     val p = pal
     var f by remember { mutableStateOf(false) }
-    Column(Modifier.width(300.dp)) {
+    Column(Modifier.width(256.dp)) {
         TvFocusCard(Modifier.fillMaxWidth().aspectRatio(16f / 9f), onFocusChange = { f = it }, onClick = onClick) {
             Artwork(e.still, e.code, Modifier.fillMaxSize(), R12)
             if (watched) WatchedDot(Modifier.align(Alignment.TopEnd).padding(8.dp))
             if (fraction != null) ProgressBar(fraction, Modifier.align(Alignment.BottomCenter).padding(12.dp), height = 4.dp)
         }
         Spacer(Modifier.height(10.dp))
-        Txt("${e.episode}. ${e.displayTitle}", Type.headline, if (f) p.label else p.label2, maxLines = 1)
+        Txt("${e.episode}. ${e.displayTitle}", Type.subhead, if (f) p.label else p.label2, maxLines = 1, weight = FontWeight.Medium)
         val meta = listOfNotNull(fmtRuntime(e.runtime), e.airDate?.let { formatDate(it) }).joinToString(" · ")
         if (meta.isNotBlank()) Txt(meta, Type.caption, p.label3, maxLines = 1)
-        e.overview?.let { Txt(it, Type.footnote, p.label2, maxLines = if (f) 4 else 2) }
+        e.overview?.let { Txt(it, Type.caption, p.label2, maxLines = if (f) 4 else 2) }
     }
 }

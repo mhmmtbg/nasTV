@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,11 +51,79 @@ import com.mhmmtbg.nastv.ui.WatchedDot
 import com.mhmmtbg.nastv.ui.pal
 
 /** TV yatay kenar boşluğu. */
-val TvPad = 48.dp
+val TvPad = 44.dp
 
 object TvType {
-    val hero = Type.largeTitle.copy(fontSize = 40.sp, lineHeight = 46.sp)
-    val shelf = Type.title3.copy(fontFamily = Serif, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+    val hero = Type.largeTitle.copy(fontSize = 30.sp, lineHeight = 36.sp)
+    val shelf = Type.headline.copy(fontSize = 16.sp)
+    val meta = Type.footnote
+    val body = Type.subhead.copy(lineHeight = 20.sp)
+}
+
+/** En az kaydırma: odaklanan öğe zaten görünüyorsa sayfa yerinden oynamaz (TV'nin varsayılan pivot davranışı yerine). */
+val MinimalScroll = object : androidx.compose.foundation.gestures.BringIntoViewSpec {}
+
+/** Odaklanan rafı listenin üstüne hizalar; [leadPx] kadar üst boşluk (raf başlığı) bırakır. */
+fun shelfAlignSpec(leadPx: Float) = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - leadPx
+}
+
+/** Tam ekran arka plan görseli; sol ve alt kenarı zemine doğru yumuşakça kaybolur. */
+@Composable
+fun TvBackdrop(url: String?, modifier: Modifier = Modifier, widthFraction: Float = 0.74f) {
+    val bg = pal.bg
+    Box(modifier.fillMaxSize()) {
+        androidx.compose.animation.Crossfade(url, label = "backdrop", modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f)) { u ->
+            if (u != null) coil.compose.AsyncImage(
+                u, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f).background(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    0f to bg, 0.35f to bg.copy(alpha = 0.72f), 0.7f to bg.copy(alpha = 0.12f), 1f to Color.Transparent,
+                ),
+            ),
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f).background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to Color.Transparent, 0.55f to bg.copy(alpha = 0.35f), 1f to bg,
+                ),
+            ),
+        )
+    }
+}
+
+/** Yuvarlak simge düğmesi; odakta açık zemin alır ve altında adı görünür. */
+@Composable
+fun TvIconButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, active: Boolean = false, onClick: () -> Unit) {
+    val p = pal
+    var f by remember { mutableStateOf(false) }
+    val src = remember { MutableInteractionSource() }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+        Box(
+            modifier.size(46.dp)
+                .onFocusChange { f = it }
+                .clickable(interactionSource = src, indication = null, onClick = onClick)
+                .clip(RoundedCornerShape(50))
+                .background(if (f) p.label else p.fill),
+            contentAlignment = Alignment.Center,
+        ) { Glyph(icon, if (f) p.bg else if (active) p.accent else p.label, 20.dp) }
+        Spacer(Modifier.height(6.dp))
+        Txt(label, Type.caption2, if (f) p.label else Color.Transparent, maxLines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+fun TvClock(modifier: Modifier = Modifier) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(15_000); now = System.currentTimeMillis() }
+    }
+    val fmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+    Txt(fmt.format(java.util.Date(now)), Type.headline, pal.label, modifier = modifier)
 }
 
 /**
@@ -110,26 +179,28 @@ fun TvButton(
     Row(
         modifier.onFocusChange { f = it }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
-            .clip(R12).background(bg).padding(horizontal = 22.dp, vertical = 12.dp),
+            .clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 22.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Glyph(icon, fg, 20.dp)
-            Spacer(Modifier.width(10.dp))
+            Glyph(icon, fg, 18.dp)
+            Spacer(Modifier.width(8.dp))
         }
-        Txt(text, Type.headline, fg, maxLines = 1)
+        Txt(text, Type.headline.copy(fontSize = 15.sp), fg, maxLines = 1)
     }
 }
 
 @Composable
 fun TvShelf(title: String, content: LazyListScope.() -> Unit) {
     Column {
-        Txt(title, TvType.shelf, modifier = Modifier.padding(start = TvPad, bottom = 4.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = TvPad, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
-            content = content,
-        )
+        Txt(title, TvType.shelf, modifier = Modifier.padding(start = TvPad, bottom = 2.dp))
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = TvPad, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -140,7 +211,7 @@ fun TvPoster(
     url: String?,
     progress: Float?,
     watched: Boolean,
-    width: Dp = 150.dp,
+    width: Dp = 124.dp,
     modifier: Modifier = Modifier,
     onFocus: () -> Unit = {},
     onClick: () -> Unit,
@@ -159,9 +230,9 @@ fun TvPoster(
                 ProgressBar(progress, Modifier.align(Alignment.BottomCenter).padding(10.dp), height = 4.dp)
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Txt(title, Type.subhead, if (f) p.label else p.label2, maxLines = 1, weight = FontWeight.Medium)
-        if (sub != null) Txt(sub, Type.caption, p.label3, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        Txt(title, Type.footnote, if (f) p.label else p.label2, maxLines = 1, weight = FontWeight.Medium)
+        if (sub != null) Txt(sub, Type.caption2, p.label3, maxLines = 1)
     }
 }
 
@@ -171,7 +242,7 @@ fun TvWide(
     sub: String?,
     url: String?,
     progress: Float?,
-    width: Dp = 280.dp,
+    width: Dp = 236.dp,
     modifier: Modifier = Modifier,
     onFocus: () -> Unit = {},
     onClick: () -> Unit,
@@ -187,9 +258,9 @@ fun TvWide(
             Artwork(url, title, Modifier.fillMaxSize(), R12)
             if (progress != null) ProgressBar(progress, Modifier.align(Alignment.BottomCenter).padding(12.dp), height = 4.dp)
         }
-        Spacer(Modifier.height(10.dp))
-        Txt(title, Type.subhead, if (f) p.label else p.label2, maxLines = 1, weight = FontWeight.Medium)
-        if (sub != null) Txt(sub, Type.caption, p.label3, maxLines = 2)
+        Spacer(Modifier.height(8.dp))
+        Txt(title, Type.footnote, if (f) p.label else p.label2, maxLines = 1, weight = FontWeight.Medium)
+        if (sub != null) Txt(sub, Type.caption2, p.label3, maxLines = 2)
     }
 }
 
@@ -204,9 +275,9 @@ fun TvTag(text: String) {
 fun TvPersonCard(name: String, role: String?, photo: String?) {
     val p = pal
     var f by remember { mutableStateOf(false) }
-    Column(Modifier.width(112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         TvFocusCard(
-            Modifier.width(96.dp).aspectRatio(1f),
+            Modifier.width(80.dp).aspectRatio(1f),
             shape = RoundedCornerShape(50),
             onFocusChange = { f = it },
             onClick = {},
@@ -223,7 +294,7 @@ fun TvPersonCard(name: String, role: String?, photo: String?) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Txt(name, Type.footnote, if (f) p.label else p.label2, maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
+        Txt(name, Type.caption, if (f) p.label else p.label2, maxLines = 2, align = androidx.compose.ui.text.style.TextAlign.Center)
         if (!role.isNullOrBlank()) Txt(role, Type.caption2, p.label3, maxLines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

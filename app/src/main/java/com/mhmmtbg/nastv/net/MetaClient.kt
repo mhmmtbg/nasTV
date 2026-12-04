@@ -175,6 +175,49 @@ class MetaClient(private val http: OkHttpClient) {
         return seen.values.sortedBy { it.first }.map { it.second }
     }
 
+    /**
+     * Wikidata "review score" kayıtları: Rotten Tomatoes (eleştirmen + izleyici) ve Metacritic.
+     * Anahtar gerektirmez; anahtarlar: rt, rtAudience, mc.
+     */
+    fun wikidataRatings(imdb: String): Map<String, String> {
+        val q = """
+            SELECT ?score ?by ?methodLabel ?date WHERE {
+              ?film wdt:P345 "$imdb" .
+              ?film p:P444 ?st .
+              ?st ps:P444 ?score .
+              OPTIONAL { ?st pq:P447 ?by . }
+              OPTIONAL { ?st pq:P459 ?method . }
+              OPTIONAL { ?st pq:P585 ?date . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+            } LIMIT 60
+        """.trimIndent()
+        val url = "https://query.wikidata.org/sparql".toHttpUrl().newBuilder()
+            .addQueryParameter("query", q).addQueryParameter("format", "json").build().toString()
+        val rows = getJson(url)?.obj("results")?.arr("bindings")?.objects() ?: return emptyMap()
+        fun v(o: JsonObject, k: String): String? = o.obj(k)?.s("value")
+        data class R(val key: String, val value: String, val date: String)
+        val found = ArrayList<R>()
+        for (r in rows) {
+            val score = v(r, "score")?.trim() ?: continue
+            val by = v(r, "by") ?: ""
+            val method = (v(r, "methodLabel") ?: "").lowercase()
+            val date = v(r, "date") ?: ""
+            when {
+                by.endsWith("/Q105584") -> {
+                    val pct = Regex("""(\d{1,3})\s*%""").find(score)?.groupValues?.get(1) ?: continue
+                    val key = if (method.contains("audience") || method.contains("popcorn")) "rtAudience" else "rt"
+                    found += R(key, pct, date)
+                }
+                by.endsWith("/Q150248") -> {
+                    val n = Regex("""^(\d{1,3})""").find(score)?.groupValues?.get(1) ?: continue
+                    if (!score.contains("/10") || score.contains("/100")) found += R("mc", n, date)
+                }
+            }
+        }
+        // Her kaynak için en güncel kayıt
+        return found.groupBy { it.key }.mapValues { (_, l) -> l.maxByOrNull { it.date }!!.value }
+    }
+
     /** TVmaze: dizinin oyuncuları ve fotoğrafları (anahtarsız). */
     fun tvmazeCast(imdb: String): List<Person> {
         val show = getJson("https://api.tvmaze.com/lookup/shows?imdb=$imdb") ?: return emptyList()

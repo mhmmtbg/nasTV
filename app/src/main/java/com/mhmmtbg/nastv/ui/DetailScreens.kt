@@ -58,7 +58,10 @@ private fun Hero(image: String?, title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TitleBlock(title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?, tags: List<String> = emptyList()) {
+private fun TitleBlock(
+    title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?, tags: List<String> = emptyList(),
+    ratings: Map<String, String> = emptyMap(), media: com.mhmmtbg.nastv.data.MediaInfo? = null, subNote: String? = null, showMedia: Boolean = false,
+) {
     val p = pal
     Column(Modifier.padding(horizontal = 20.dp)) {
         Txt(title, Type.title1)
@@ -69,14 +72,21 @@ private fun TitleBlock(title: String, original: String?, year: Int?, runtime: St
         Row(verticalAlignment = Alignment.CenterVertically) {
             val parts = listOfNotNull(year?.toString(), runtime, extra)
             Txt(parts.joinToString("  ·  "), Type.footnote, p.label2, maxLines = 1)
-            if (rating != null) {
+            if (rating != null && ratings.isEmpty()) {
                 if (parts.isNotEmpty()) Txt("  ·  ", Type.footnote, p.label2)
                 Glyph(Ico.Star, p.accent, 13.dp)
                 Spacer(Modifier.width(3.dp))
                 Txt(fmtRating(rating) ?: "", Type.footnote, p.label2)
             }
         }
-        if (tags.isNotEmpty()) {
+        if (ratings.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            RatingsRow(ratings)
+        }
+        if (showMedia) {
+            Spacer(Modifier.height(12.dp))
+            MediaInfoChips(media, tags, subNote)
+        } else if (tags.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 tags.filter { it != "1080p" }.forEach { t ->
@@ -181,7 +191,12 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
     val pr = progress[id]
     val resumable = pr?.inProgress == true
     val hasTr = m.localSubs.isNotEmpty() || m.subs.any { it.lang == "tr" }
-    LaunchedEffect(m.id) { repo.findPlayable(m.id)?.let { Services.subs.prefetch(it) } }
+    LaunchedEffect(m.id) {
+        repo.findPlayable(m.id)?.let { pl ->
+            launch { Services.subs.prefetch(pl) }
+            launch { Services.probe.probe(pl) }
+        }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
@@ -193,7 +208,11 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
     ) {
         item { Hero(m.backdrop ?: m.poster, m.displayTitle) { nav.popBackStack() } }
         item {
-            TitleBlock(m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null, m.tags)
+            TitleBlock(
+                m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null, m.tags,
+                ratings = m.ratings.ifEmpty { m.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
+                media = m.media, subNote = if (hasTr) "Türkçe (harici)" else null, showMedia = true,
+            )
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -294,7 +313,14 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
     val upNext = remember(s, progress) { repo.upNext(s, progress) }
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(s, selSeason) { s.episodes.filter { it.season == selSeason }.sortedBy { it.episode } }
-    LaunchedEffect(upNext?.id) { upNext?.let { e -> repo.findPlayable(e.id)?.let { Services.subs.prefetch(it) } } }
+    LaunchedEffect(upNext?.id) {
+        upNext?.let { e ->
+            repo.findPlayable(e.id)?.let { pl ->
+                launch { Services.subs.prefetch(pl) }
+                launch { Services.probe.probe(pl) }
+            }
+        }
+    }
     val seen = s.episodes.count { progress[it.id]?.watched == true }
 
     LazyColumn(
@@ -310,6 +336,8 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
             TitleBlock(
                 s.displayTitle, s.originalTitle, s.displayYear, null, s.rating,
                 "${seasons.size} sezon" + if (seen > 0) " · $seen/${s.episodes.size} izlendi" else "",
+                ratings = s.ratings.ifEmpty { s.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
+                media = upNext?.media, tags = upNext?.tags ?: emptyList(), showMedia = upNext != null,
             )
         }
         item {

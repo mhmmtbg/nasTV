@@ -61,7 +61,7 @@ data class ScanState(
 )
 
 /** Bilgi şeması sürümü; artınca kayıtlı öğeler bir kez yeniden zenginleştirilir. */
-const val META_VERSION = 2
+const val META_VERSION = 3
 
 data class SyncState(
     val lastSync: Long = 0,
@@ -773,6 +773,27 @@ class LibraryRepository(
         return strList(d, plain)
     }
 
+    private fun ratingsFor(imdb: String, d: JsonObject?): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        d?.s("imdbRating")?.takeIf { it.toDoubleOrNull()?.let { r -> r > 0 } == true }?.let { out["imdb"] = it }
+        runCatching { meta.wikidataRatings(imdb) }.getOrNull()?.let { out.putAll(it) }
+        return out
+    }
+
+    /** Dosyanın teknik bilgisi (çözünürlük, HDR, ses, altyazı); bir kez okunur ve NAS'a kaydedilir. */
+    fun setMediaInfo(id: String, info: com.mhmmtbg.nastv.data.MediaInfo) {
+        _library.update { lib ->
+            lib.copy(
+                movies = lib.movies.map { if (it.id == id) it.copy(media = info) else it },
+                shows = lib.shows.map { sh ->
+                    if (sh.episodes.none { it.id == id }) sh
+                    else sh.copy(episodes = sh.episodes.map { if (it.id == id) it.copy(media = info) else it })
+                },
+            )
+        }
+        persist()
+    }
+
     private fun trailerOf(d: JsonObject?): String? =
         d?.arr("trailers")?.objects()?.firstOrNull()?.s("source")
             ?: d?.arr("trailerStreams")?.objects()?.firstOrNull()?.s("ytId")
@@ -810,6 +831,7 @@ class LibraryRepository(
             runtime = MetaClient.runtimeMinutes(d?.s("runtime")),
             genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
             cast = withPhotos(castOf(d), runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList())),
+            ratings = ratingsFor(imdb, d),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
             metaVersion = META_VERSION,
@@ -858,6 +880,7 @@ class LibraryRepository(
             writers = peopleOf(d, "writers", "Writers", "writer").take(4),
             country = d?.s("country"),
             trailer = trailerOf(d),
+            ratings = ratingsFor(imdb, d),
             status = d?.s("status"),
             metaTried = true,
             metaAt = System.currentTimeMillis(),

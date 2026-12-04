@@ -3,6 +3,16 @@ package com.mhmmtbg.nastv.data
 import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 
+/** Dosyanın gerçek görüntü/ses/altyazı parçaları (oynatmadan okunur). */
+@Serializable
+data class MediaInfo(
+    val video: String? = null,
+    val audio: List<String> = emptyList(),
+    val subs: List<String> = emptyList(),
+    val badges: List<String> = emptyList(),
+    val probedAt: Long = 0,
+)
+
 @Serializable
 data class CastMember(
     val name: String,
@@ -50,6 +60,8 @@ data class Movie(
     val awards: String? = null,
     val released: String? = null,
     val trailer: String? = null,
+    val ratings: Map<String, String> = emptyMap(),
+    val media: MediaInfo? = null,
     val tags: List<String> = emptyList(),
     val rating: Double? = null,
     val runtime: Int? = null,
@@ -82,6 +94,7 @@ data class Episode(
     val airDate: String? = null,
     val runtime: Int? = null,
     val tags: List<String> = emptyList(),
+    val media: MediaInfo? = null,
     val metaTried: Boolean = false,
     val subs: List<SubFile> = emptyList(),
     val localSubs: List<SubFile> = emptyList(),
@@ -113,6 +126,7 @@ data class Show(
     val country: String? = null,
     val writers: List<String> = emptyList(),
     val trailer: String? = null,
+    val ratings: Map<String, String> = emptyMap(),
     val metaTried: Boolean = false,
     val metaAt: Long = 0,
     val metaVersion: Int = 0,
