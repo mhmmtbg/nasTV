@@ -3,6 +3,8 @@ package com.mhmmtbg.nastv.net
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -20,6 +22,24 @@ data class MetaHit(
 )
 
 data class TrInfo(val title: String?, val overview: String?)
+
+/** IMDb'nin kendi (anahtarsız) GraphQL servisinden gelen bilgiler; Cinemeta'da eksik kalanları tamamlar. */
+data class ImdbInfo(
+    val title: String? = null,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val plot: String? = null,
+    val runtime: Int? = null,
+    val genres: List<String> = emptyList(),
+    val poster: String? = null,
+    val rating: Double? = null,
+    val metascore: Int? = null,
+    val released: String? = null,
+    val countries: List<String> = emptyList(),
+    val directors: List<String> = emptyList(),
+    val writers: List<String> = emptyList(),
+    val cast: List<Person> = emptyList(),
+)
 
 /** Oyuncu ve fotoğrafı (Wikidata / TVmaze). */
 data class Person(val name: String, val character: String?, val photo: String?)
@@ -39,12 +59,113 @@ class MetaClient(private val http: OkHttpClient) {
             .header("User-Agent", META_UA)
             .header("Accept", "application/json")
             .build()
-        http.newCall(req).execute().use { r ->
-            if (r.code == 404) return null
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-            val body = r.body?.string() ?: return null
-            return parseObject(body)
+        // Yoğunluk (429/503) olursa kısa bir beklemeyle iki kez daha dene
+        for (attempt in 0..2) {
+            http.newCall(req).execute().use { r ->
+                if (r.code == 404) return null
+                if ((r.code == 429 || r.code >= 500) && attempt < 2) {
+                    Thread.sleep(1500L * (attempt + 1))
+                    return@use
+                }
+                if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                val body = r.body?.string() ?: return null
+                return parseObject(body)
+            }
         }
+        return null
+    }
+
+    private fun imdbGql(query: String, imdb: String): JsonObject? {
+        val payload = kotlinx.serialization.json.buildJsonObject {
+            put("query", JsonPrimitive(query))
+            put("variables", kotlinx.serialization.json.buildJsonObject { put("id", JsonPrimitive(imdb)) })
+        }.toString()
+        val req = Request.Builder().url("https://caching.graphql.imdb.com/")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 12) nasTV")
+            .header("Accept", "application/json")
+            .header("x-imdb-user-language", "en-US")
+            .header("x-imdb-user-country", "US")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return null
+            val o = parseObject(r.body?.string() ?: return null) ?: return null
+            return o.obj("data")?.obj("title")
+        }
+    }
+
+    /** IMDb'den özet, süre, tür, puan, Metacritic, yönetmen/senarist ve fotoğraflı oyuncu listesi. */
+    fun imdbTitle(imdb: String): ImdbInfo? {
+        val core = runCatching {
+            imdbGql(
+                """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
+                    titleText { text } originalTitleText { text } releaseYear { year }
+                    runtime { seconds } ratingsSummary { aggregateRating }
+                    plot { plotText { plainText } } genres { genres { text } } primaryImage { url }
+                    releaseDate { day month year } countriesOfOrigin { countries { text } }
+                } }""",
+                imdb,
+            )
+        }.getOrNull()
+        val meta = runCatching {
+            imdbGql("""query T(${'$'}id: ID!) { title(id: ${'$'}id) { metacritic { metascore { score } } } }""", imdb)
+        }.getOrNull()
+        val castQ = { withChars: Boolean ->
+            imdbGql(
+                """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
+                    credits(first: 30, filter: { categories: ["cast"] }) { edges { node {
+                        name { nameText { text } primaryImage { url } }
+                        ${if (withChars) "... on Cast { characters { name } }" else ""}
+                    } } }
+                } }""",
+                imdb,
+            )
+        }
+        val castObj = runCatching { castQ(true) }.getOrNull() ?: runCatching { castQ(false) }.getOrNull()
+        val crew = runCatching {
+            imdbGql(
+                """query T(${'$'}id: ID!) { title(id: ${'$'}id) {
+                    directors: credits(first: 3, filter: { categories: ["director"] }) { edges { node { name { nameText { text } } } } }
+                    writers: credits(first: 4, filter: { categories: ["writer"] }) { edges { node { name { nameText { text } } } } }
+                } }""",
+                imdb,
+            )
+        }.getOrNull()
+        if (core == null && castObj == null) return null
+
+        fun names(o: JsonObject?, key: String): List<String> =
+            o?.obj(key)?.arr("edges")?.objects()?.mapNotNull { it.obj("node")?.obj("name")?.obj("nameText")?.s("text") }?.distinct() ?: emptyList()
+
+        val cast = castObj?.obj("credits")?.arr("edges")?.objects()?.mapNotNull { e ->
+            val n = e.obj("node") ?: return@mapNotNull null
+            val nm = n.obj("name") ?: return@mapNotNull null
+            val name = nm.obj("nameText")?.s("text") ?: return@mapNotNull null
+            val ch = n.arr("characters")?.objects()?.firstOrNull()?.s("name")
+            Person(name, ch, nm.obj("primaryImage")?.s("url")?.let { imdbImg(it, 300) })
+        }?.distinctBy { it.name } ?: emptyList()
+        val rd = core?.obj("releaseDate")
+        val released = rd?.let { r ->
+            val y = r.i("year") ?: return@let null
+            val m = r.i("month") ?: return@let null
+            val d = r.i("day") ?: 1
+            String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", y, m, d)
+        }
+        return ImdbInfo(
+            title = core?.obj("titleText")?.s("text"),
+            originalTitle = core?.obj("originalTitleText")?.s("text"),
+            year = core?.obj("releaseYear")?.i("year"),
+            plot = core?.obj("plot")?.obj("plotText")?.s("plainText"),
+            runtime = core?.obj("runtime")?.i("seconds")?.let { it / 60 }?.takeIf { it > 0 },
+            genres = core?.obj("genres")?.arr("genres")?.objects()?.mapNotNull { it.s("text") } ?: emptyList(),
+            poster = core?.obj("primaryImage")?.s("url")?.let { imdbImg(it, 500) },
+            rating = core?.obj("ratingsSummary")?.d("aggregateRating")?.takeIf { it > 0 },
+            metascore = meta?.obj("metacritic")?.obj("metascore")?.i("score"),
+            released = released,
+            countries = core?.obj("countriesOfOrigin")?.arr("countries")?.objects()?.mapNotNull { it.s("text") } ?: emptyList(),
+            directors = names(crew, "directors"),
+            writers = names(crew, "writers"),
+            cast = cast,
+        )
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
@@ -72,9 +193,11 @@ class MetaClient(private val http: OkHttpClient) {
         } catch (e: Exception) {
             err = e
         }
-        if (hits.isEmpty()) {
+        // Sonuç yoksa ya da hiçbiri dosyadaki yıla uymuyorsa (ör. aynı adlı yeni çekim) IMDb önerilerine de bak
+        val yearMiss = year != null && hits.none { h -> h.year != null && abs(h.year - year) <= 1 }
+        if (hits.isEmpty() || yearMiss) {
             try {
-                hits += imdbSuggest(type, query)
+                imdbSuggest(type, query).forEach { h -> if (hits.none { it.imdbId == h.imdbId }) hits += h }
             } catch (e: Exception) {
                 if (err != null) throw e
             }
@@ -260,6 +383,10 @@ class MetaClient(private val http: OkHttpClient) {
 
         fun tmdbProfile(path: String): String =
             if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w185" + (if (path.startsWith("/")) path else "/$path")
+
+        /** IMDb görselini küçük boyutta ister (asıl dosyalar birkaç MB olabiliyor). */
+        fun imdbImg(url: String, width: Int): String =
+            if (url.contains("._V1_")) url.substringBefore("._V1_") + "._V1_QL75_UX${width}_.jpg" else url
 
         fun posterFallback(imdb: String) = "https://images.metahub.space/poster/medium/$imdb/img"
         fun backdropFallback(imdb: String) = "https://images.metahub.space/background/medium/$imdb/img"

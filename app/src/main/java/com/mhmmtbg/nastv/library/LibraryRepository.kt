@@ -61,7 +61,7 @@ data class ScanState(
 )
 
 /** Bilgi şeması sürümü; artınca kayıtlı öğeler bir kez yeniden zenginleştirilir. */
-const val META_VERSION = 3
+const val META_VERSION = 4
 
 data class SyncState(
     val lastSync: Long = 0,
@@ -666,13 +666,16 @@ class LibraryRepository(
     private suspend fun fetchMetadata(force: Boolean) = coroutineScope {
         val lib = _library.value
         val s = settings.current
+        val retryAt = System.currentTimeMillis() - 3L * 24 * 3600 * 1000
         val movies = lib.movies.filter {
             (force && !NameParser.isPersonal(it.fileName)) || !it.metaTried ||
-                (it.imdbId != null && it.metaVersion < META_VERSION)
+                (it.imdbId != null && it.metaVersion < META_VERSION) ||
+                (it.imdbId == null && it.metaAt < retryAt && !NameParser.isPersonal(it.fileName) && !s.isExcluded(it.path))
         }
         val shows = lib.shows.filter {
             force || !it.metaTried || it.episodes.any { e -> !e.metaTried } ||
-                (it.imdbId != null && it.metaVersion < META_VERSION)
+                (it.imdbId != null && it.metaVersion < META_VERSION) ||
+                (it.imdbId == null && it.metaAt < retryAt)
         }
         val total = movies.size + shows.size
         if (total == 0) return@coroutineScope
@@ -773,11 +776,24 @@ class LibraryRepository(
         return strList(d, plain)
     }
 
-    private fun ratingsFor(imdb: String, d: JsonObject?): Map<String, String> {
+    private fun ratingsFor(imdb: String, d: JsonObject?, im: com.mhmmtbg.nastv.net.ImdbInfo? = null): Map<String, String> {
         val out = LinkedHashMap<String, String>()
-        d?.s("imdbRating")?.takeIf { it.toDoubleOrNull()?.let { r -> r > 0 } == true }?.let { out["imdb"] = it }
+        (d?.s("imdbRating")?.takeIf { it.toDoubleOrNull()?.let { r -> r > 0 } == true }
+            ?: im?.rating?.let { String.format(java.util.Locale.ROOT, "%.1f", it) })?.let { out["imdb"] = it }
         runCatching { meta.wikidataRatings(imdb) }.getOrNull()?.let { out.putAll(it) }
+        if ("mc" !in out) im?.metascore?.let { out["mc"] = it.toString() }
         return out
+    }
+
+    /**
+     * Oyuncu listesi: Cinemeta sırası korunur, fotoğraflar IMDb'den eklenir. Hâlâ fotoğrafsız oyuncu çoksa
+     * [more] (Wikidata / TVmaze) da denenir.
+     */
+    private fun mergeCast(cinemeta: List<CastMember>, imdb: List<Person>, more: () -> List<Person>): List<CastMember> {
+        var cast = withPhotos(cinemeta, imdb)
+        val missing = cast.count { it.profile == null }
+        if (cast.isEmpty() || missing * 2 > cast.size) cast = withPhotos(cast, more())
+        return cast
     }
 
     /** Dosyanın teknik bilgisi (çözünürlük, HDR, ses, altyazı); bir kez okunur ve NAS'a kaydedilir. */
@@ -806,32 +822,39 @@ class LibraryRepository(
 
     private fun enrichMovie(m: Movie): Movie {
         val hit = if (m.imdbId == null) findImdb("movie", m.parsedTitle, m.parsedYear) else null
-        val imdb = m.imdbId ?: hit?.imdbId ?: return m.copy(metaTried = true)
-        val d = meta.meta("movie", imdb)
+        // Eşleşme bulunamadıysa birkaç gün sonra yeniden denenir
+        val imdb = m.imdbId ?: hit?.imdbId ?: return m.copy(metaTried = true, metaAt = System.currentTimeMillis())
+        val d = runCatching { meta.meta("movie", imdb) }.getOrNull()
+        val im = runCatching { meta.imdbTitle(imdb) }.getOrNull()
+        // İki kaynak da yanıt vermediyse (ağ sorunu) bilgileri yarım kaydetme; sonraki açılışta yeniden denenir
+        if (d == null && im == null) throw java.io.IOException("meta unavailable")
         val tr = runCatching { meta.turkish(imdb) }.getOrNull()
-        val en = d?.s("name") ?: hit?.title
+        val en = d?.s("name") ?: im?.title ?: hit?.title
+        val desc = d?.s("description")?.takeIf { it.isNotBlank() } ?: im?.plot
+        val cinCast = castOf(d)
+        val cast = mergeCast(cinCast, im?.cast ?: emptyList()) { runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList()) }
         return m.copy(
             imdbId = imdb,
             title = tr?.title ?: en ?: m.parsedTitle,
             originalTitle = en,
-            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: hit?.year ?: m.parsedYear,
-            overview = pickOverview(tr?.overview, d?.s("description")),
-            overviewEn = d?.s("description"),
+            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: im?.year ?: hit?.year ?: m.parsedYear,
+            overview = pickOverview(tr?.overview, desc),
+            overviewEn = desc,
             tagline = null,
-            poster = d?.s("poster") ?: hit?.poster ?: MetaClient.posterFallback(imdb),
+            poster = d?.s("poster") ?: hit?.poster ?: im?.poster ?: MetaClient.posterFallback(imdb),
             backdrop = d?.s("background") ?: MetaClient.backdropFallback(imdb),
             logo = d?.s("logo"),
-            director = peopleOf(d, "directors", "Directors", "director").firstOrNull(),
-            writers = peopleOf(d, "writers", "Writers", "writer").take(4),
-            country = d?.s("country"),
+            director = peopleOf(d, "directors", "Directors", "director").firstOrNull() ?: im?.directors?.firstOrNull(),
+            writers = peopleOf(d, "writers", "Writers", "writer").ifEmpty { im?.writers ?: emptyList() }.take(4),
+            country = d?.s("country") ?: im?.countries?.takeIf { it.isNotEmpty() }?.joinToString(", "),
             awards = d?.s("awards"),
-            released = d?.s("released")?.take(10),
+            released = d?.s("released")?.take(10) ?: im?.released,
             trailer = trailerOf(d),
-            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
-            runtime = MetaClient.runtimeMinutes(d?.s("runtime")),
-            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
-            cast = withPhotos(castOf(d), runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList())),
-            ratings = ratingsFor(imdb, d),
+            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 } ?: im?.rating,
+            runtime = MetaClient.runtimeMinutes(d?.s("runtime")).takeIf { (it ?: 0) > 0 } ?: im?.runtime,
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }.ifEmpty { im?.genres ?: emptyList() }).map { MetaClient.trGenre(it) },
+            cast = cast,
+            ratings = ratingsFor(imdb, d, im),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
             metaVersion = META_VERSION,
@@ -841,8 +864,10 @@ class LibraryRepository(
     private fun enrichShow(sh: Show): Show {
         val hit = if (sh.imdbId == null) findImdb("series", sh.parsedTitle, sh.parsedYear) else null
         val imdb = sh.imdbId ?: hit?.imdbId
-            ?: return sh.copy(metaTried = true, episodes = sh.episodes.map { it.copy(metaTried = true) })
-        val d = meta.meta("series", imdb)
+            ?: return sh.copy(metaTried = true, metaAt = System.currentTimeMillis(), episodes = sh.episodes.map { it.copy(metaTried = true) })
+        val d = runCatching { meta.meta("series", imdb) }.getOrNull()
+        val im = runCatching { meta.imdbTitle(imdb) }.getOrNull()
+        if (d == null && im == null) throw java.io.IOException("meta unavailable")
         val tr = runCatching { meta.turkish(imdb) }.getOrNull()
         val videos = HashMap<Pair<Int, Int>, JsonObject>()
         d?.arr("videos")?.objects()?.forEach { v ->
@@ -860,27 +885,27 @@ class LibraryRepository(
                 metaTried = true,
             )
         }
-        val en = d?.s("name") ?: hit?.title
+        val en = d?.s("name") ?: im?.title ?: hit?.title
+        val desc = d?.s("description")?.takeIf { it.isNotBlank() } ?: im?.plot
         return sh.copy(
             imdbId = imdb,
             title = tr?.title ?: en ?: sh.parsedTitle,
             originalTitle = en,
-            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: hit?.year ?: sh.parsedYear,
-            overview = pickOverview(tr?.overview, d?.s("description")),
-            poster = d?.s("poster") ?: hit?.poster ?: MetaClient.posterFallback(imdb),
+            year = d?.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d?.s("year")?.take(4)?.toIntOrNull() ?: im?.year ?: hit?.year ?: sh.parsedYear,
+            overview = pickOverview(tr?.overview, desc),
+            poster = d?.s("poster") ?: hit?.poster ?: im?.poster ?: MetaClient.posterFallback(imdb),
             backdrop = d?.s("background") ?: MetaClient.backdropFallback(imdb),
             logo = d?.s("logo"),
-            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
-            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
-            cast = withPhotos(
-                castOf(d),
+            rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 } ?: im?.rating,
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }.ifEmpty { im?.genres ?: emptyList() }).map { MetaClient.trGenre(it) },
+            cast = mergeCast(castOf(d), im?.cast ?: emptyList()) {
                 runCatching { meta.tvmazeCast(imdb) }.getOrDefault(emptyList())
-                    .ifEmpty { runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList()) },
-            ),
-            writers = peopleOf(d, "writers", "Writers", "writer").take(4),
-            country = d?.s("country"),
+                    .ifEmpty { runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList()) }
+            },
+            writers = peopleOf(d, "writers", "Writers", "writer").ifEmpty { im?.writers ?: emptyList() }.take(4),
+            country = d?.s("country") ?: im?.countries?.takeIf { it.isNotEmpty() }?.joinToString(", "),
             trailer = trailerOf(d),
-            ratings = ratingsFor(imdb, d),
+            ratings = ratingsFor(imdb, d, im),
             status = d?.s("status"),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
