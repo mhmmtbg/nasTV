@@ -92,6 +92,7 @@ private val TABS = listOf(
     "home" to "Ana Sayfa",
     "movies" to "Filmler",
     "shows" to "Diziler",
+    "personal" to "Kişisel",
     "search" to "Ara",
     "settings" to "Ayarlar",
 )
@@ -127,6 +128,11 @@ fun TvRoot() {
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
                 ) { TvLibrary(nav, movies = false, initialGenre = it.arguments?.getString("genre")) }
                 composable("search") { TvSearch(nav) }
+                composable("personal") { com.mhmmtbg.nastv.ui.PersonalScreen(nav) }
+                composable("personalFolders") { TvNarrow { com.mhmmtbg.nastv.ui.PersonalFoldersScreen(nav) } }
+                composable("viewer/{kind}/{id}") {
+                    com.mhmmtbg.nastv.ui.MediaViewer(nav, it.arguments?.getString("kind") ?: "p", it.arguments?.getString("id") ?: "")
+                }
                 composable("settings") { TvNarrow { SettingsScreen(nav) } }
                 composable("setup") { TvNarrow { SetupScreen(nav) } }
                 composable("folders") { TvNarrow { FoldersScreen(nav) } }

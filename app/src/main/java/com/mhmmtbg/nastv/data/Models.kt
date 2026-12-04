@@ -139,14 +139,36 @@ data class SharedPrefs(
     val hidePersonal: Boolean = true,
     val hideUnmatched: Boolean = true,
     val excludedDirs: List<String> = emptyList(),
+    val personalRoots: List<String> = emptyList(),
     val updatedAt: Long = 0,
 )
+
+/** Kişisel fotoğraf ya da video (film/dizi değil). share: dosyanın bulunduğu paylaşım. */
+@Serializable
+data class PersonalItem(
+    val id: String,
+    val share: String,
+    val path: String,
+    val name: String,
+    val size: Long = 0,
+    val modified: Long = 0,
+    val taken: Long? = null,
+    val video: Boolean = false,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
+    val thumbKey: String? = null,
+) {
+    /** Sıralama/gruplama tarihi: çekim tarihi yoksa değiştirilme tarihi. */
+    val date: Long get() = taken ?: modified
+}
 
 @Serializable
 data class LibraryData(
     val movies: List<Movie> = emptyList(),
     val shows: List<Show> = emptyList(),
     val lastScan: Long = 0,
+    val personal: List<PersonalItem> = emptyList(),
 )
 
 @Serializable

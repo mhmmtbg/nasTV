@@ -110,7 +110,7 @@ private val tabs = listOf(
     TabItem("home", "Ana Sayfa", Ico.Home),
     TabItem("movies", "Filmler", Ico.Film),
     TabItem("shows", "Diziler", Ico.Tv),
-    TabItem("search", "Ara", Ico.Search),
+    TabItem("personal", "Kişisel", Ico.Photo),
     TabItem("settings", "Ayarlar", Ico.Sliders),
 )
 
@@ -213,6 +213,11 @@ fun AppRoot() {
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
                 ) { LibraryScreen(nav, movies = false, initialGenre = it.arguments?.getString("genre")) }
                 composable("search") { SearchScreen(nav) }
+                composable("personal") { com.mhmmtbg.nastv.ui.PersonalScreen(nav) }
+                composable("personalFolders") { Readable { com.mhmmtbg.nastv.ui.PersonalFoldersScreen(nav) } }
+                composable("viewer/{kind}/{id}") {
+                    com.mhmmtbg.nastv.ui.MediaViewer(nav, it.arguments?.getString("kind") ?: "p", it.arguments?.getString("id") ?: "")
+                }
                 composable("settings") { Readable { SettingsScreen(nav) } }
                 composable("setup") { Readable { SetupScreen(nav) } }
                 composable("folders") { Readable { FoldersScreen(nav) } }

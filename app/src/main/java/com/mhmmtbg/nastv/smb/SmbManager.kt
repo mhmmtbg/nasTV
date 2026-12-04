@@ -85,10 +85,10 @@ class SmbManager(private val settings: SettingsStore) {
         }
     }
 
-    private fun file(rel: String, dir: Boolean): SmbFile {
+    private fun file(rel: String, dir: Boolean, share: String? = null): SmbFile {
         val s = settings.current
         if (!s.configured) throw IOException("NAS ayarlanmamış")
-        return SmbFile(shareUrl(s.host, s.share, rel, dir), ctx())
+        return SmbFile(shareUrl(s.host, share?.takeIf { it.isNotBlank() } ?: s.share, rel, dir), ctx())
     }
 
     private fun toEntries(files: Array<SmbFile>): List<SmbEntry> = files.map { f ->
@@ -104,7 +104,25 @@ class SmbManager(private val settings: SettingsStore) {
 
     fun list(rel: String): List<SmbEntry> = toEntries(file(rel, true).listFiles())
 
-    fun openRandomAccess(rel: String): SmbRandomAccessFile = SmbRandomAccessFile(file(rel, false), "r")
+    fun openRandomAccess(rel: String, share: String? = null): SmbRandomAccessFile =
+        SmbRandomAccessFile(file(rel, false, share), "r")
+
+    /** Başka bir paylaşımdaki klasörü listeler (kişisel klasörler için). */
+    fun listIn(share: String, rel: String): List<SmbEntry> = toEntries(file(rel, true, share).listFiles())
+
+    fun readAllIn(share: String?, rel: String, maxBytes: Int): ByteArray {
+        val f = file(rel, false, share)
+        if (f.length() > maxBytes) throw IOException("Dosya çok büyük: $rel")
+        return f.openInputStream().use { it.readBytes() }
+    }
+
+    fun openInputIn(share: String?, rel: String): java.io.InputStream = file(rel, false, share).openInputStream()
+
+    fun readBytesOrNull(rel: String): ByteArray? {
+        val f = file(rel, false)
+        if (!f.exists()) return null
+        return f.openInputStream().use { it.readBytes() }
+    }
 
     fun readAll(rel: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray {
         val f = file(rel, false)
@@ -192,6 +210,14 @@ class SmbManager(private val settings: SettingsStore) {
             Uri.Builder().scheme("smb").authority("nas").path("/" + rel.trim('/')).build()
 
         fun pathFromUri(uri: Uri): String = (uri.path ?: "").trimStart('/')
+
+        /** Ana paylaşım dışındaki dosyalar için paylaşım adı adreste taşınır. */
+        fun uriFor(rel: String, share: String?): Uri =
+            if (share.isNullOrBlank()) uriFor(rel)
+            else Uri.Builder().scheme("smb").authority("nas").path("/" + rel.trim('/'))
+                .appendQueryParameter("share", share).build()
+
+        fun shareFromUri(uri: Uri): String? = uri.getQueryParameter("share")
 
         /** Kullanıcıya anlaşılır hata mesajı. */
         fun friendly(e: Throwable): String {

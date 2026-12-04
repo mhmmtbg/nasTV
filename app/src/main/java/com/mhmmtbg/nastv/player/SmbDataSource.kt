@@ -48,7 +48,7 @@ class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
         transferInitializing(dataSpec)
         val path = SmbManager.pathFromUri(dataSpec.uri)
         val f = try {
-            smb.openRandomAccess(path)
+            smb.openRandomAccess(path, SmbManager.shareFromUri(dataSpec.uri))
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
         }

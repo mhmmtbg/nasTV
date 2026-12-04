@@ -22,6 +22,8 @@ data class AppSettings(
     val hidePersonal: Boolean = true,
     val hideUnmatched: Boolean = true,
     val excludedDirs: List<String> = emptyList(),
+    val personalRoots: List<String> = emptyList(),
+    val gridCols: Int = 0,
     val sharedUpdatedAt: Long = 0,
 ) {
     val configured: Boolean get() = host.isNotBlank() && share.isNotBlank()
@@ -29,11 +31,12 @@ data class AppSettings(
     val displayPath: String
         get() = "/" + listOf(share, basePath).filter { it.isNotBlank() }.joinToString("/")
 
-    fun toShared() = SharedPrefs(autoSubs, saveSubsToNas, subScale, hidePersonal, hideUnmatched, excludedDirs, sharedUpdatedAt)
+    fun toShared() = SharedPrefs(autoSubs, saveSubsToNas, subScale, hidePersonal, hideUnmatched, excludedDirs, personalRoots, sharedUpdatedAt)
 
     fun withShared(sp: SharedPrefs) = copy(
         autoSubs = sp.autoSubs, saveSubsToNas = sp.saveSubsToNas, subScale = sp.subScale,
         hidePersonal = sp.hidePersonal, hideUnmatched = sp.hideUnmatched, excludedDirs = sp.excludedDirs,
+        personalRoots = sp.personalRoots,
         sharedUpdatedAt = sp.updatedAt,
     )
 
@@ -65,6 +68,8 @@ class SettingsStore(context: Context) {
         hidePersonal = prefs.getBoolean("hidePersonal", true),
         hideUnmatched = prefs.getBoolean("hideUnmatched", true),
         excludedDirs = str("excludedDirs").split('\n').filter { it.isNotBlank() },
+        personalRoots = str("personalRoots").split('\n').filter { it.isNotBlank() },
+        gridCols = prefs.getInt("gridCols", 0),
         sharedUpdatedAt = prefs.getLong("sharedUpdatedAt", 0L),
     )
 
@@ -83,6 +88,8 @@ class SettingsStore(context: Context) {
             .putBoolean("hidePersonal", c.hidePersonal)
             .putBoolean("hideUnmatched", c.hideUnmatched)
             .putString("excludedDirs", c.excludedDirs.joinToString("\n"))
+            .putString("personalRoots", c.personalRoots.joinToString("\n"))
+            .putInt("gridCols", c.gridCols)
             .putLong("sharedUpdatedAt", c.sharedUpdatedAt)
             .apply()
         _flow.value = c

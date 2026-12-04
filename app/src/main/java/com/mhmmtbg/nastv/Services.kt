@@ -23,6 +23,8 @@ object Services {
         private set
     lateinit var subs: SubtitleManager
         private set
+    lateinit var media: com.mhmmtbg.nastv.media.PersonalMedia
+        private set
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -47,5 +49,6 @@ object Services {
         meta = MetaClient(http)
         repo = LibraryRepository(app, settings, smb, meta, appScope)
         subs = SubtitleManager(app, settings, smb, http, repo)
+        media = com.mhmmtbg.nastv.media.PersonalMedia(app, smb, repo)
     }
 }

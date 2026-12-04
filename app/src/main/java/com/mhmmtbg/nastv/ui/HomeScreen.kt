@@ -119,7 +119,9 @@ fun HomeScreen(nav: NavHostController) {
                     subtitle = if (lib.movies.isNotEmpty() || lib.shows.isNotEmpty())
                         "Kütüphanende ${lib.movies.size} film ve ${lib.shows.size} dizi var" else "nasTV",
                 ) {
+                    RoundIconButton(Ico.Search, onClick = { nav.navigate("search") })
                     if (settings.configured) {
+                        Spacer(Modifier.width(8.dp))
                         RoundIconButton(Ico.Refresh, onClick = { if (!scan.running) repo.startScan(false) })
                     }
                 }

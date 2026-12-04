@@ -10,6 +10,7 @@ object NameParser {
         "mpg", "mpeg", "flv", "3gp", "ogm", "divx", "vob",
     )
     val SUB_EXT = setOf("srt", "ass", "ssa", "vtt")
+    val PHOTO_EXT = setOf("jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp")
 
     private val TR = Locale.forLanguageTag("tr")
 

@@ -7,6 +7,7 @@ import com.mhmmtbg.nastv.data.Episode
 import com.mhmmtbg.nastv.data.ItemPrefs
 import com.mhmmtbg.nastv.data.LibraryData
 import com.mhmmtbg.nastv.data.Movie
+import com.mhmmtbg.nastv.data.PersonalItem
 import com.mhmmtbg.nastv.data.Playable
 import com.mhmmtbg.nastv.data.Progress
 import com.mhmmtbg.nastv.data.SettingsStore
@@ -173,8 +174,14 @@ class LibraryRepository(
     }
 
     /** Değişiklikleri cihaza hemen, NAS'a kısa bir gecikmeyle yazar. */
+    private var localJob: Job? = null
+
     private fun persist() {
-        scope.launch { saveLocal() }
+        localJob?.cancel()
+        localJob = scope.launch {
+            delay(1_500)
+            saveLocal()
+        }
         schedulePush()
     }
 
@@ -235,7 +242,17 @@ class LibraryRepository(
             val extra = other?.episodes?.filter { o -> chosen.episodes.none { it.path == o.path } } ?: emptyList()
             shows[r.key] = chosen.copy(episodes = (merged + extra).sortedWith(compareBy({ it.season }, { it.episode })))
         }
-        return LibraryData(movies.values.toList(), shows.values.toList(), maxOf(local.lastScan, remote.lastScan))
+        val lp = local.personal.associateBy { it.id }
+        val personal = LinkedHashMap<String, PersonalItem>()
+        local.personal.forEach { personal[it.id] = it }
+        remote.personal.forEach { r ->
+            val l = lp[r.id]
+            personal[r.id] = if (l == null) r else l.copy(
+                taken = l.taken ?: r.taken, width = l.width ?: r.width, height = l.height ?: r.height,
+                durationMs = l.durationMs ?: r.durationMs, thumbKey = l.thumbKey ?: r.thumbKey,
+            )
+        }
+        return LibraryData(movies.values.toList(), shows.values.toList(), maxOf(local.lastScan, remote.lastScan), personal.values.toList())
     }
 
     /** NAS'taki verileri okuyup yerelle birleştirir. */
@@ -471,7 +488,9 @@ class LibraryRepository(
             walk(s.basePath, s, found)
             val before = _library.value
             val built = build(found, before, s.basePath)
-            _library.value = built
+            _scan.value = ScanState(true, "Kişisel klasörler taranıyor…")
+            val personal = buildPersonal(found, s, _library.value.personal)
+            _library.value = built.copy(personal = personal)
             saveLocal()
             fetchMetadata(forceMeta)
             saveLocal()
@@ -568,6 +587,79 @@ class LibraryRepository(
         }
         return LibraryData(movies, shows, System.currentTimeMillis())
     }
+
+    // ---------- Kişisel fotoğraf / videolar ----------
+
+    private fun walkPersonal(s: AppSettings): List<Triple<String, String, com.mhmmtbg.nastv.smb.SmbEntry>> {
+        val out = ArrayList<Triple<String, String, com.mhmmtbg.nastv.smb.SmbEntry>>()
+        for (root in s.personalRoots) {
+            val share = root.substringBefore('/').trim()
+            if (share.isEmpty()) continue
+            val base = root.substringAfter('/', "").trim('/')
+            val queue = ArrayDeque<String>()
+            queue.addLast(base)
+            var dirs = 0
+            while (queue.isNotEmpty()) {
+                val dir = queue.removeFirst()
+                val entries = try {
+                    smb.listIn(share, dir)
+                } catch (e: Exception) {
+                    continue
+                }
+                if (++dirs % 10 == 0) _scan.value = ScanState(true, "Kişisel klasörler taranıyor… ${out.size} dosya")
+                for (e in entries) {
+                    val rel = if (dir.isEmpty()) e.name else "$dir/${e.name}"
+                    if (e.isDir) {
+                        if (!NameParser.skipDir(e.name)) queue.addLast(rel)
+                    } else {
+                        val ext = NameParser.ext(e.name)
+                        val ok = (ext in NameParser.PHOTO_EXT && e.size > 2_000) ||
+                            (ext in NameParser.VIDEO_EXT && e.size > 100_000)
+                        if (ok) out += Triple(share, rel, e)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun buildPersonal(found: List<FoundFile>, s: AppSettings, old: List<PersonalItem>): List<PersonalItem> {
+        val oldById = old.associateBy { it.id }
+        val items = LinkedHashMap<String, PersonalItem>()
+        fun add(n: PersonalItem) {
+            val o = oldById[n.id]
+            items[n.id] = if (o == null) n else n.copy(
+                taken = o.taken, width = o.width, height = o.height, durationMs = o.durationMs,
+                thumbKey = if (o.size == n.size && o.modified == n.modified) o.thumbKey else null,
+            )
+        }
+        // Film klasöründe bulunan telefon/kamera videoları
+        for (f in found) {
+            if (!NameParser.isPersonal(f.name)) continue
+            add(PersonalItem(stableId("p:${s.share}/${f.path}"), s.share, f.path, f.name, f.size, f.created, video = true))
+        }
+        // Kullanıcının seçtiği kişisel klasörler (herhangi bir paylaşımda)
+        for ((share, rel, e) in walkPersonal(s)) {
+            val video = NameParser.ext(e.name) in NameParser.VIDEO_EXT
+            add(PersonalItem(stableId("p:$share/$rel"), share, rel, e.name, e.size, e.modified.takeIf { it > 0 } ?: e.created, video = video))
+        }
+        return items.values.toList()
+    }
+
+    /** Küçük resim üretilirken öğrenilen çekim tarihi, boyut ve süre. */
+    fun updatePersonalMeta(id: String, taken: Long?, width: Int?, height: Int?, durationMs: Long?, thumbKey: String?) {
+        _library.update { lib ->
+            lib.copy(personal = lib.personal.map { p ->
+                if (p.id != id) p else p.copy(
+                    taken = taken ?: p.taken, width = width ?: p.width, height = height ?: p.height,
+                    durationMs = durationMs ?: p.durationMs, thumbKey = thumbKey ?: p.thumbKey,
+                )
+            })
+        }
+        persist()
+    }
+
+    fun nasThumbDir(): String = nasDir() + "/thumbs"
 
     // ---------- Metadata ----------
 

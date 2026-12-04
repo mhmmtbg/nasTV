@@ -107,6 +107,12 @@ fun SettingsScreen(nav: NavHostController) {
             ) { nav.navigate("folders") }
             RowDivider(52.dp)
             ListRow(
+                "Kişisel klasörler", icon = Ico.Photo,
+                value = if (s.personalRoots.isEmpty()) "Yok" else s.personalRoots.size.toString(),
+                chevron = true,
+            ) { nav.navigate("personalFolders") }
+            RowDivider(52.dp)
+            ListRow(
                 "Kişisel videoları gizle", icon = Ico.Person,
                 subtitle = "Telefon/kamera kayıtları (VID_, IMG_, PXL_ …)",
                 trailing = { IosSwitch(s.hidePersonal) { v -> store.update { it.copy(hidePersonal = v) } } },
