@@ -544,6 +544,8 @@ fun TvSearch(nav: NavHostController) {
     var q by rememberSaveable { mutableStateOf("") }
     val field = remember { FocusRequester() }
     val (onlineLoading, online) = rememberOnlineSearch(q)
+    val localImdb = remember(lib) { (lib.movies.mapNotNull { it.imdbId } + lib.shows.mapNotNull { it.imdbId }).toSet() }
+    val extra = online.filter { it.imdbId !in localImdb }
     val results = remember(lib, q) {
         val n = normalizeForSearch(q.trim())
         if (n.length < 2) emptyList<Triple<String, String, Pair<String?, String?>>>()
@@ -573,8 +575,6 @@ fun TvSearch(nav: NavHostController) {
         items(results, key = { it.first }) { r ->
             TvPoster(r.second, r.third.second, r.third.first, null, false) { nav.navigate(r.first) }
         }
-        val localImdb = remember(lib) { (lib.movies.mapNotNull { it.imdbId } + lib.shows.mapNotNull { it.imdbId }).toSet() }
-        val extra = online.filter { it.imdbId !in localImdb }
         if (q.trim().length >= 2 && (extra.isNotEmpty() || onlineLoading)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
