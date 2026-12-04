@@ -15,6 +15,23 @@ import com.mhmmtbg.nastv.data.Playable
 import com.mhmmtbg.nastv.smb.SmbManager
 import com.mhmmtbg.nastv.subs.PreparedSub
 
+/** Cihazın uygulamaya ayırdığı belleğe göre tampon/önbellek bütçesi. */
+object MemoryBudget {
+    private fun am(c: Context) = c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+
+    /** Uygulamanın kullanabileceği Java belleği (MB). Manifest'te largeHeap açık. */
+    fun heapMb(c: Context): Int = am(c).largeMemoryClass
+
+    fun lowRam(c: Context): Boolean {
+        val m = am(c)
+        val info = android.app.ActivityManager.MemoryInfo().also { m.getMemoryInfo(it) }
+        return m.isLowRamDevice || heapMb(c) <= 256 || info.totalMem < 2_600L * 1024 * 1024
+    }
+
+    /** Oynatıcı ileri tamponu: belleğin ~%35'i, 32–160 MB arası. */
+    fun playerBufferBytes(c: Context): Int = ((heapMb(c) * 0.35).toInt().coerceIn(32, 160)) * 1024 * 1024
+}
+
 object PlayerFactory {
 
     fun create(context: Context): ExoPlayer {
@@ -29,7 +46,11 @@ object PlayerFactory {
                 .setSelectUndeterminedTextLanguage(false)
         )
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+            .setBufferDurationsMs(15_000, if (MemoryBudget.lowRam(context)) 50_000 else 90_000, 2_500, 5_000)
+            // Tampon bellekte tutulur: cihazın bellek sınırına göre üst sınır (düşük RAM'li TV'de taşma olmasın)
+            .setTargetBufferBytes(MemoryBudget.playerBufferBytes(context))
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
             .build()
         return ExoPlayer.Builder(context, renderers)
             .setTrackSelector(selector)

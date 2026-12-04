@@ -10,22 +10,38 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
-import jcifs.smb.SmbRandomAccessFile
 import com.mhmmtbg.nastv.smb.SmbManager
+import jcifs.smb.SmbRandomAccessFile
+import java.util.ArrayDeque
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
-/** smb://nas/<yol> adreslerini doğrudan NAS'tan, ileri okuma tamponuyla okur. */
+/**
+ * smb://nas/<yol> adreslerini doğrudan NAS'tan okur. Diske önbellek yazmaz.
+ *
+ * Takılmayı önlemek için ileri okuma yapar: oynatıcı bir parçayı tüketirken sıradaki parça
+ * arka planda NAS'tan çekilir (ağ gecikmesi gizlenir). Bellek kullanımı sabittir:
+ * kaynak başına en fazla 3 adet 1 MB'lık yeniden kullanılan tampon.
+ */
 class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
+
+    private class Chunk(val start: Long, val data: ByteArray, val len: Int)
 
     private var uri: Uri? = null
     private var file: SmbRandomAccessFile? = null
+    private var exec: ExecutorService? = null
     private var position = 0L
     private var bytesRemaining = 0L
     private var fileSize = 0L
     private var opened = false
 
-    private val buf = ByteArray(CHUNK)
-    private var bufStart = -1L
-    private var bufLen = 0
+    private var cur: Chunk? = null
+    private var pending: Future<Chunk>? = null
+    private var pendingStart = -1L
+    private val pool = ArrayDeque<ByteArray>()
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
@@ -51,59 +67,106 @@ class SmbDataSource(private val smb: SmbManager) : BaseDataSource(true) {
         } else {
             fileSize - position
         }
-        bufStart = -1L
-        bufLen = 0
+        exec = Executors.newSingleThreadExecutor { r -> Thread(r, "nas-readahead").apply { isDaemon = true } }
+        cur = null
+        pending = null
+        pendingStart = -1L
         opened = true
         transferStarted(dataSpec)
         return bytesRemaining
     }
 
+    private fun obtainBuffer(): ByteArray = synchronized(pool) { pool.pollFirst() } ?: ByteArray(CHUNK)
+
+    private fun recycle(b: ByteArray) {
+        synchronized(pool) { if (pool.size < 2) pool.addLast(b) }
+    }
+
+    /** Arka plan iş parçacığında çalışır; dosyaya tek iş parçacığı eriştiği için güvenli. */
+    private fun readAt(start: Long): Chunk {
+        val f = file ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        val toRead = minOf(CHUNK.toLong(), fileSize - start).toInt().coerceAtLeast(0)
+        val arr = obtainBuffer()
+        if (toRead == 0) return Chunk(start, arr, 0)
+        f.seek(start)
+        var total = 0
+        while (total < toRead) {
+            val r = f.read(arr, total, toRead - total)
+            if (r <= 0) break
+            total += r
+        }
+        return Chunk(start, arr, total)
+    }
+
+    private fun <T> await(fu: Future<T>): T = try {
+        fu.get()
+    } catch (e: ExecutionException) {
+        val c = e.cause ?: e
+        throw if (c is DataSourceException) c else DataSourceException(c, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+    }
+
+    private fun load(pos: Long) {
+        val ex = exec ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+        val p = pending
+        val next: Chunk = if (p != null && pendingStart == pos) {
+            await(p)
+        } else {
+            // Sarma/atlama: bekleyen ileri okuma boşa gitti, istenen yeri oku
+            p?.cancel(false)
+            await(ex.submit<Chunk> { readAt(pos) })
+        }
+        pending = null
+        cur?.let { recycle(it.data) }
+        cur = next
+        // Sıradaki parçayı şimdiden iste
+        val nextStart = next.start + next.len
+        if (next.len > 0 && nextStart < fileSize) {
+            pendingStart = nextStart
+            pending = ex.submit<Chunk> { readAt(nextStart) }
+        }
+    }
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
-        if (bufStart < 0 || position < bufStart || position >= bufStart + bufLen) fill()
-        if (bufLen <= 0) return C.RESULT_END_OF_INPUT
-        val inBuf = (position - bufStart).toInt()
-        val n = minOf(length.toLong(), bytesRemaining, (bufLen - inBuf).toLong()).toInt()
-        System.arraycopy(buf, inBuf, buffer, offset, n)
+        var c = cur
+        if (c == null || position < c.start || position >= c.start + c.len) {
+            load(position)
+            c = cur
+        }
+        if (c == null || c.len <= 0) return C.RESULT_END_OF_INPUT
+        val inBuf = (position - c.start).toInt()
+        val n = minOf(length.toLong(), bytesRemaining, (c.len - inBuf).toLong()).toInt()
+        System.arraycopy(c.data, inBuf, buffer, offset, n)
         position += n
         bytesRemaining -= n
         bytesTransferred(n)
         return n
     }
 
-    private fun fill() {
-        val f = file ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
-        val toRead = minOf(CHUNK.toLong(), fileSize - position).toInt()
-        bufStart = position
-        if (toRead <= 0) {
-            bufLen = 0
-            return
-        }
-        bufLen = try {
-            f.seek(position)
-            var total = 0
-            while (total < toRead) {
-                val r = f.read(buf, total, toRead - total)
-                if (r <= 0) break
-                total += r
-            }
-            total
-        } catch (e: Exception) {
-            throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
-        }
-    }
-
     override fun getUri(): Uri? = uri
 
     override fun close() {
         uri = null
+        pending?.cancel(false)
+        pending = null
+        cur = null
+        val ex = exec
+        val f = file
+        exec = null
+        file = null
         try {
-            file?.close()
-        } catch (e: Exception) {
-            // yok say
+            if (ex != null) {
+                // Dosyayı, okumaların yapıldığı iş parçacığında kapat (yarışma olmasın)
+                runCatching { ex.submit(Runnable { runCatching { f?.close() } }).get(3, TimeUnit.SECONDS) }
+                ex.shutdownNow()
+            } else {
+                runCatching { f?.close() }
+            }
         } finally {
-            file = null
             if (opened) {
                 opened = false
                 transferEnded()

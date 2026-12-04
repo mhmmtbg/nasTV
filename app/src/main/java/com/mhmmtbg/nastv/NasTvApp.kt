@@ -15,7 +15,10 @@ class NasTvApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .okHttpClient(Services.http)
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.2).build() }
+            .memoryCache {
+                val low = com.mhmmtbg.nastv.player.MemoryBudget.lowRam(this)
+                MemoryCache.Builder(this).maxSizePercent(if (low) 0.10 else 0.20).build()
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("img"))

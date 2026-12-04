@@ -49,6 +49,11 @@ class SmbManager(private val settings: SettingsStore) {
         p.setProperty("jcifs.resolveOrder", "DNS,BCAST")
         p.setProperty("jcifs.netbios.soTimeout", "1200")
         p.setProperty("jcifs.netbios.retryCount", "1")
+        // Daha büyük okuma istekleri: SMB2/3'te her istekte 1 MB'a kadar veri (4K remux'ta takılmayı azaltır).
+        // Sunucu daha küçüğünü kabul ediyorsa otomatik olarak onunla sınırlanır.
+        p.setProperty("jcifs.smb.client.rcv_buf_size", "1114112")
+        p.setProperty("jcifs.smb.client.snd_buf_size", "1114112")
+        p.setProperty("jcifs.smb.maxBuffers", "8")
         BaseContext(PropertyConfiguration(p))
     }
 
