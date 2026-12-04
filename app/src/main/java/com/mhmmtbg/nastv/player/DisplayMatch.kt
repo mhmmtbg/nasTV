@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * TV'nin görüntü modunu içeriğe uydurur: 4K içerikte 4K'ya geçer, yenileme hızını filmin kare hızına
+ * Yenileme hızını filmin kare hızına uydurur (isteğe bağlı; varsayılan kapalı). Kare hızına
  * (23,976 / 24 / 25 / 29,97 / 50 / 59,94) eşler. Böylece TV arayüzünün 1080p 60 Hz modunda kalıp
  * ölçeklenmez ve takılma (judder) olmaz. Oynatıcı kapanınca eski mod geri yüklenir.
  */
@@ -32,11 +32,9 @@ object DisplayMatch {
      */
     fun pick(modes: List<ModeSpec>, cur: ModeSpec, videoWidth: Int, videoHeight: Int, fps: Float): ModeSpec? {
         if (modes.size <= 1) return null
-        val needBigger = videoHeight > cur.height + 16 || videoWidth > cur.width + 16
-        val maxArea = modes.maxOf { it.width * it.height }
-        val pool = modes.filter {
-            if (needBigger) it.width * it.height == maxArea else it.width == cur.width && it.height == cur.height
-        }.ifEmpty { return null }
+        // Çözünürlük değiştirilmez: TV'nin kendi uygulamalarında görüntü zaten ayrı katmanda tam 4K işlenir;
+        // arayüzü 4K'ya çıkarmak yalnızca menüleri yavaşlatır. Sadece yenileme hızı kare hızına uydurulur.
+        val pool = modes.filter { it.width == cur.width && it.height == cur.height }.ifEmpty { return null }
         val target = if (fps > 1f) {
             pool.mapNotNull { m ->
                 val k = (m.refresh / fps).roundToInt()

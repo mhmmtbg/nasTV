@@ -24,7 +24,7 @@ data class AppSettings(
     val excludedDirs: List<String> = emptyList(),
     val personalRoots: List<String> = emptyList(),
     val gridCols: Int = 0,
-    val matchFrameRate: Boolean = true,
+    val matchFrameRate: Boolean = false,
     val autoNext: Boolean = true,
     val nextCountdown: Int = 10,
     val sharedUpdatedAt: Long = 0,
@@ -73,7 +73,7 @@ class SettingsStore(context: Context) {
         excludedDirs = str("excludedDirs").split('\n').filter { it.isNotBlank() },
         personalRoots = str("personalRoots").split('\n').filter { it.isNotBlank() },
         gridCols = prefs.getInt("gridCols", 0),
-        matchFrameRate = prefs.getBoolean("matchFrameRate", true),
+        matchFrameRate = prefs.getBoolean("matchFrameRate2", false),
         autoNext = prefs.getBoolean("autoNext", true),
         nextCountdown = prefs.getInt("nextCountdown", 10),
         sharedUpdatedAt = prefs.getLong("sharedUpdatedAt", 0L),
@@ -96,7 +96,7 @@ class SettingsStore(context: Context) {
             .putString("excludedDirs", c.excludedDirs.joinToString("\n"))
             .putString("personalRoots", c.personalRoots.joinToString("\n"))
             .putInt("gridCols", c.gridCols)
-            .putBoolean("matchFrameRate", c.matchFrameRate)
+            .putBoolean("matchFrameRate2", c.matchFrameRate)
             .putBoolean("autoNext", c.autoNext)
             .putInt("nextCountdown", c.nextCountdown)
             .putLong("sharedUpdatedAt", c.sharedUpdatedAt)

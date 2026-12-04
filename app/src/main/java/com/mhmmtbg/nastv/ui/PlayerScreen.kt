@@ -209,6 +209,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     val tv = LocalIsTv.current
     val vr = LocalIsVr.current
     val rootFocus = remember { FocusRequester() }
+    val resumeFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
 
     fun saveNow() {
@@ -255,6 +256,12 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         // VR panelinde ve TV'de yön kilitlemeye gerek yok
         if (!vr && !tv) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Bu bir film oynatıcısı: TV'ye "oyun" değil "video" olduğunu bildir (düşük gecikmeli oyun modu istenmez)
+        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { window?.setPreferMinimalPostProcessing(false) }
+        // Yenileme hızı uydurma kapalıysa oynatıcı da ekranın modunu değiştirmeye çalışmasın
+        exo.setVideoChangeFrameRateStrategy(
+            if (settings.matchFrameRate) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF,
+        )
         val ctrl = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         ctrl?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         ctrl?.hide(WindowInsetsCompat.Type.systemBars())
@@ -322,7 +329,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     LaunchedEffect(currentId) {
         var tick = 0
         while (isActive) {
-            delay(250)
+            // Kontroller kapalıyken ekranda konumu gösteren bir şey yok; saniyede bir güncellemek yeterli
+            delay(if (controls || scrubAt != null) 250 else 1_000)
             position = exo.currentPosition
             duration = exo.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
             if (controls && playing && !showTracks && !showSync && !showSettings && !showSearch && sliderDrag == null && scrubAt == null &&
@@ -443,8 +451,13 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     val upNextVisible = nextEp != null && postPlay == null && !upNextDismissed && duration > 120_000 &&
         (duration - position) in 1..25_000 && !panelOpen
     BackHandler(enabled = tv && controls && !panelOpen) { controls = false }
-    LaunchedEffect(controls, tv, panelOpen, upNextVisible, postPlay) {
+    val resumeVisible = resumeFrom > 0 && !controls
+    LaunchedEffect(controls, tv, panelOpen, upNextVisible, postPlay, resumeVisible) {
         if (!tv || panelOpen || upNextVisible || postPlay != null) return@LaunchedEffect
+        if (resumeVisible) {
+            // "Baştan başla" kumandayla seçilebilsin: açılışta odak bu düğmede
+            delay(120); runCatching { resumeFocus.requestFocus() }; return@LaunchedEffect
+        }
         delay(60)
         runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
     }
@@ -467,7 +480,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     Key.MediaPause -> { exo.pause(); controls = true; true }
                     Key.MediaFastForward -> { seekBy(30_000); tapFlash = true to System.nanoTime(); true }
                     Key.MediaRewind -> { seekBy(-30_000); tapFlash = false to System.nanoTime(); true }
-                    else -> if (controls || panelOpen || postPlay != null || upNextVisible) false else when (e.key) {
+                    else -> if (controls || panelOpen || postPlay != null || upNextVisible || resumeVisible) false else when (e.key) {
                         Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
                         Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
@@ -674,21 +687,28 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.fillMaxWidth()) {
+                    // Solda sarma, ortada önceki/oynat/sonraki, sağda altyazı ve ayarlar
                     Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Top) {
-                        if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
-                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Next, "Sonraki bölüm") {
-                                saveNow()
-                                repo.nextEpisode(currentId)?.let { currentId = it.id }
-                            }
-                        }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Rewind, "10 sn geri") { seekBy(-10_000); touch() }
+                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Forward, "10 sn ileri") { seekBy(10_000); touch() }
                     }
                     Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Top) {
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Rewind, "10 sn geri") { seekBy(-10_000); touch() }
+                        val prevEp = remember(currentId) { repo.previousEpisode(currentId) }
+                        val nextOne = remember(currentId) { repo.nextEpisode(currentId) }
+                        if (playable?.isEpisode == true) {
+                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Previous, "Önceki bölüm", enabled = prevEp != null) {
+                                prevEp?.let { saveNow(); currentId = it.id }
+                            }
+                        }
                         com.mhmmtbg.nastv.ui.PlayerIconButton(
                             if (playing) Ico.Pause else Ico.Play, if (playing) "Duraklat" else "Oynat",
                             Modifier.focusRequester(playFocus), big = true,
                         ) { togglePlay(); touch() }
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Forward, "10 sn ileri") { seekBy(10_000); touch() }
+                        if (playable?.isEpisode == true) {
+                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Next, "Sonraki bölüm", enabled = nextOne != null) {
+                                nextOne?.let { saveNow(); currentId = it.id }
+                            }
+                        }
                     }
                     Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.Top) {
                         com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Captions, "Altyazı ve ses", active = activeExt != null) { showTracks = true; touch() }
@@ -777,16 +797,16 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             }
         }
 
-        if (resumeFrom > 0) {
+        if (resumeFrom > 0 && !(tv && controls)) {
             Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 84.dp)
+                Modifier.align(Alignment.BottomStart).padding(start = if (tv) 44.dp else 20.dp, bottom = if (tv) 40.dp else 84.dp)
                     .background(Color(0xD9000000), R12).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Txt("${fmtTime(resumeFrom)} noktasından devam", Type.footnote, Color.White)
                 Spacer(Modifier.width(10.dp))
-                Box(Modifier.background(white20, R10).tap { exo.seekTo(0); resumeFrom = 0 }.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                    Txt("Baştan başla", Type.footnote, Color.White)
+                com.mhmmtbg.nastv.ui.ChipButton("Baştan başla", Modifier.focusRequester(resumeFocus)) {
+                    exo.seekTo(0); resumeFrom = 0; touch()
                 }
             }
         }

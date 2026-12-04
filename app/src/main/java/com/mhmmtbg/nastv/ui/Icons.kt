@@ -102,4 +102,5 @@ object Ico {
     )
     val Moon = line("moon", "M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z")
     val Stats = line("stats", "M5 19V11", "M10 19V5", "M15 19v-6", "M20 19V9")
+    val Previous = line("previous", "M17 6l-7 6 7 6", "M7 6v12")
 }

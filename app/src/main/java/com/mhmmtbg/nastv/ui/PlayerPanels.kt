@@ -112,6 +112,7 @@ fun PlayerIconButton(
     modifier: Modifier = Modifier,
     big: Boolean = false,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     var f by remember { mutableStateOf(false) }
@@ -126,7 +127,7 @@ fun PlayerIconButton(
                 .clickable(interactionSource = src, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Glyph(icon, if (f) Color.Black else if (active) DarkPalette.accent else Color.White, if (big) 26.dp else 22.dp)
+            Glyph(icon, if (f) Color.Black else if (!enabled) Color(0x55FFFFFF) else if (active) DarkPalette.accent else Color.White, if (big) 26.dp else 22.dp)
         }
         Spacer(Modifier.height(5.dp))
         Txt(label, Type.caption2, if (f) Color.White else Color.Transparent, maxLines = 1, align = TextAlign.Center)
@@ -256,8 +257,8 @@ fun PlayerSettingsPanel(
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (canMatch) {
                 ListRow(
-                    "Görüntü modunu içeriğe uydur",
-                    subtitle = "4K içerikte 4K'ya, filmin kare hızına (ör. 23,976 Hz) geçer",
+                    "Yenileme hızını filme uydur",
+                    subtitle = "Ekranı filmin kare hızına (ör. 23,976 Hz) geçirir. TV kutularında (Shield vb.) işe yarar; TV'nin kendi uygulamasında gerekmez",
                     trailing = { IosSwitch(matchFrameRate, onMatchFrameRate) },
                     onClick = { onMatchFrameRate(!matchFrameRate) },
                 )
@@ -403,4 +404,18 @@ private fun SmallButton(text: String, primary: Boolean = false, modifier: Modifi
             .clickable(interactionSource = src, indication = null, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 8.dp),
     ) { Txt(text, Type.subhead, if (f) Color.Black else Color.White, maxLines = 1) }
+}
+
+
+/** Oynatıcı üzerindeki küçük düğme (dokunmatikte dokunulur, TV'de odaklanır). */
+@Composable
+fun ChipButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val src = remember { MutableInteractionSource() }
+    Box(
+        modifier.onFocusChanged { f = it.isFocused }
+            .clip(RoundedCornerShape(10.dp)).background(if (f) Color.White else Color(0x33FFFFFF))
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) { Txt(text, Type.footnote, if (f) Color.Black else Color.White) }
 }

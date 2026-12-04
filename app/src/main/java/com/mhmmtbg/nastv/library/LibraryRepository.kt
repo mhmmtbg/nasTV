@@ -83,15 +83,15 @@ private data class FoundFile(
  * Asıl kopya NAS'taki <klasör>/.nastv/ içinde tutulur; cihazdaki kopya yalnızca hızlı açılış önbelleğidir.
  */
 class LibraryRepository(
-    context: Context,
+    private val appContext: Context,
     private val settings: SettingsStore,
     private val smb: SmbManager,
     private val meta: MetaClient,
     private val scope: CoroutineScope,
 ) {
-    private val libFile = File(context.filesDir, "library3.json")
-    private val progFile = File(context.filesDir, "progress.json")
-    private val itemsFile = File(context.filesDir, "items.json")
+    private val libFile = File(appContext.filesDir, "library3.json")
+    private val progFile = File(appContext.filesDir, "progress.json")
+    private val itemsFile = File(appContext.filesDir, "items.json")
     private val saveMutex = Mutex()
     private val nasMutex = Mutex()
 
@@ -320,6 +320,15 @@ class LibraryRepository(
         val idx = eps.indexOfFirst { it.id == id }
         val next = eps.getOrNull(idx + 1) ?: return null
         return findPlayableIn(lib, next.id)
+    }
+
+    fun previousEpisode(id: String): Playable? {
+        val lib = _library.value
+        val sh = lib.shows.firstOrNull { s -> s.episodes.any { it.id == id } } ?: return null
+        val eps = sh.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+        val idx = eps.indexOfFirst { it.id == id }
+        val prev = eps.getOrNull(idx - 1) ?: return null
+        return findPlayableIn(lib, prev.id)
     }
 
     /** Dizide sıradaki oynatılacak bölüm: yarım kalan en son bölüm ya da ilk izlenmemiş bölüm. */
@@ -624,19 +633,32 @@ class LibraryRepository(
         val total = movies.size + shows.size
         if (total == 0) return@coroutineScope
         val done = AtomicInteger(0)
-        val sem = Semaphore(6)
+        val sem = Semaphore(if (com.mhmmtbg.nastv.player.MemoryBudget.lowRam(appContext)) 3 else 5)
         fun tick() {
             val n = done.incrementAndGet()
-            _scan.value = ScanState(true, "Bilgiler indiriliyor… $n / $total", n, total)
+            if (n == total || n % 5 == 0) _scan.value = ScanState(true, "Bilgiler indiriliyor… $n / $total", n, total)
             if (n % 25 == 0) scope.launch { saveLocal() }
+        }
+        // Sonuçlar toplu halde uygulanır: her film için ayrı güncelleme tüm ekranları yeniden çizdirip
+        // zayıf TV işlemcilerinde arayüzü takıltıyordu
+        val pendingM = java.util.concurrent.ConcurrentHashMap<String, Movie>()
+        val pendingS = java.util.concurrent.ConcurrentHashMap<String, Show>()
+        fun flush() {
+            if (pendingM.isEmpty() && pendingS.isEmpty()) return
+            val ms = HashMap<String, Movie>(); pendingM.keys.toList().forEach { k -> pendingM.remove(k)?.let { ms[k] = it } }
+            val ss = HashMap<String, Show>(); pendingS.keys.toList().forEach { k -> pendingS.remove(k)?.let { ss[k] = it } }
+            _library.update { lib -> applyBatch(lib, ms, ss) }
+        }
+        val flusher = launch {
+            while (true) { delay(2_000); flush() }
         }
         val jobs = movies.map { m ->
             launch {
                 sem.withPermit {
                     if (NameParser.isPersonal(m.fileName) || s.isExcluded(m.path)) {
-                        replaceMovie(m.copy(metaTried = true))
+                        pendingM[m.id] = m.copy(metaTried = true)
                     } else {
-                        runCatching { enrichMovie(m) }.onSuccess { replaceMovie(it) }
+                        runCatching { enrichMovie(m) }.onSuccess { pendingM[it.id] = it }
                     }
                     tick()
                 }
@@ -644,13 +666,29 @@ class LibraryRepository(
         } + shows.map { sh ->
             launch {
                 sem.withPermit {
-                    runCatching { enrichShow(sh) }.onSuccess { replaceShow(it) }
+                    runCatching { enrichShow(sh) }.onSuccess { pendingS[it.id] = it }
                     tick()
                 }
             }
         }
         jobs.joinAll()
+        flusher.cancel()
+        flush()
     }
+
+    private fun applyBatch(lib: LibraryData, ms: Map<String, Movie>, ss: Map<String, Show>): LibraryData = lib.copy(
+        movies = if (ms.isEmpty()) lib.movies else lib.movies.map { cur ->
+            ms[cur.id]?.copy(subs = cur.subs, localSubs = cur.localSubs) ?: cur
+        },
+        shows = if (ss.isEmpty()) lib.shows else lib.shows.map { cur ->
+            val s = ss[cur.id] ?: return@map cur
+            val byId = s.episodes.associateBy { it.id }
+            s.copy(episodes = cur.episodes.map { e ->
+                val n = byId[e.id] ?: return@map e
+                n.copy(subs = e.subs, localSubs = e.localSubs)
+            })
+        },
+    )
 
     private fun replaceMovie(m: Movie) = _library.update { lib ->
         lib.copy(movies = lib.movies.map { if (it.id == m.id) m.copy(subs = it.subs, localSubs = it.localSubs) else it })

@@ -25,11 +25,11 @@ class DisplayMatchTest {
     private val m2160p2400 = ModeSpec(6, 3840, 2160, 24f)
     private val all = listOf(m1080p60, m1080p24, m2160p60, m2160p24, m2160p50, m2160p2400)
 
-    @Test fun fourKFilmSwitchesTo4k23976() =
-        assertEquals(m2160p24, DisplayMatch.pick(all, m1080p60, 3840, 1600, 23.976f))
+    @Test fun neverChangesResolutionOnlyRefresh() =
+        assertEquals(m1080p24, DisplayMatch.pick(all, m1080p60, 3840, 1600, 23.976f))
 
     @Test fun exact24fpsPicks24Hz() =
-        assertEquals(m2160p2400, DisplayMatch.pick(all, m1080p60, 3840, 2160, 24f))
+        assertEquals(m2160p2400, DisplayMatch.pick(all, m2160p60, 3840, 2160, 24f))
 
     @Test fun hdFilmKeepsResolution() =
         assertEquals(m1080p24, DisplayMatch.pick(all, m1080p60, 1920, 800, 23.976f))
