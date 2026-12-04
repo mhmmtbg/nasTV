@@ -363,7 +363,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             else -> {
                 // Uzun süredir kumandaya dokunulmadıysa (uyuyakalmış olabilir) otomatik oynatma yok
                 val idle = System.currentTimeMillis() - lastTouch > 2 * 60 * 60 * 1000L
-                postPlay = next
+                postPlay = next.episode
                 countdown = if (settings.autoNext && !idle) settings.nextCountdown.coerceAtLeast(1) else null
                 controls = false
             }
@@ -844,9 +844,10 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             )
         }
         // Bitime az kala "Sıradaki bölüm" kartı
-        if (upNextVisible && nextEp != null) {
+        val nextEpisode = nextEp?.episode
+        if (upNextVisible && nextEp != null && nextEpisode != null) {
             com.mhmmtbg.nastv.ui.UpNextCard(
-                nextEp, playable?.show,
+                nextEpisode, nextEp.show ?: playable?.show,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = if (controls) 150.dp else 28.dp),
                 onPlay = { saveNow(); repo.saveProgress(currentId, duration, duration); currentId = nextEp.id },
                 onDismiss = { upNextDismissed = true },
