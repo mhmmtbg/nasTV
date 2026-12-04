@@ -26,7 +26,15 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="false"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
+            <!-- VR gözlüğünde (Quest, Android XR) ve serbest pencerede açılış boyutu -->
+            <layout
+                android:defaultWidth="1280dp"
+                android:defaultHeight="760dp"
+                android:gravity="center"
+                android:minWidth="640dp"
+                android:minHeight="400dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

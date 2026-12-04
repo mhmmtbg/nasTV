@@ -10,8 +10,19 @@ import com.mhmmtbg.nastv.library.NameParser
 import com.mhmmtbg.nastv.smb.SmbManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.ByteArrayInputStream
@@ -23,7 +34,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipInputStream
 
-data class SubSearchOutcome(val results: List<SubResult>, val errors: List<String>)
+data class SubSearchOutcome(val results: List<SubResult>, val errors: List<String>, val done: Boolean = true)
 
 data class PreparedSub(
     val file: File,
@@ -40,18 +51,32 @@ class SubtitleManager(
     http: OkHttpClient,
     private val repo: LibraryRepository,
 ) {
+    // Yavaş kaynak tüm aramayı bekletmesin diye kısa süre sınırları
+    private val provHttp: OkHttpClient = http.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
     val providers: List<SubtitleProvider> = listOf(
-        StremioOpenSubtitlesProvider(http),
-        PodnapisiProvider(http),
+        StremioOpenSubtitlesProvider(provHttp),
+        PodnapisiProvider(provHttp),
     )
+
+    private val hashCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val resultCache = ConcurrentHashMap<String, Pair<Long, SubSearchOutcome>>()
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val dlDir = File(context.filesDir, "subs").apply { mkdirs() }
     private val sideDir = File(context.cacheDir, "sidecar").apply { mkdirs() }
 
     fun anyProviderEnabled(): Boolean = providers.any { it.enabled(settings.current) }
 
-    private fun buildQuery(p: Playable): SubQuery {
-        val hs = runCatching { smb.osHash(p.path) }.getOrNull()
+    /** Dosya imzası bir kez hesaplanır, sonra bellekten gelir. */
+    private fun hashFor(p: Playable): Pair<String, Long>? =
+        hashCache[p.path] ?: runCatching { smb.osHash(p.path) }.getOrNull()?.also { hashCache[p.path] = it }
+
+    private fun buildQuery(p: Playable, hs: Pair<String, Long>?): SubQuery {
         val hash = hs?.first
         val size = hs?.second
         val sh = p.show
@@ -99,29 +124,59 @@ class SubtitleManager(
         return sc
     }
 
-    suspend fun search(p: Playable): SubSearchOutcome = withContext(Dispatchers.IO) {
+    /**
+     * Kaynakları paralel sorgular; her kaynak bittikçe birleşmiş sonuçları yayar.
+     * Sonuçlar 30 dk önbellekte tutulur (ayrıntı ekranı açıldığında arka planda önceden aranır).
+     */
+    fun searchFlow(p: Playable): Flow<SubSearchOutcome> = channelFlow {
+        resultCache[p.id]?.let { (t, o) ->
+            if (System.currentTimeMillis() - t < 30 * 60_000 && o.results.isNotEmpty()) {
+                send(o.copy(done = true))
+                return@channelFlow
+            }
+        }
         val s = settings.current
         val active = providers.filter { it.enabled(s) }
-        if (active.isEmpty()) return@withContext SubSearchOutcome(emptyList(), listOf("Ayarlar'da hiçbir altyazı kaynağı açık değil"))
-        val q = buildQuery(p)
+        val base = buildQuery(p, hashCache[p.path])
+        val hash = async { withTimeoutOrNull(6_000) { runInterruptible { hashFor(p) } } }
+        val lock = Mutex()
+        val results = ArrayList<SubResult>()
         val errors = ArrayList<String>()
-        val parts = coroutineScope {
-            active.map { prov ->
-                async {
-                    try {
-                        prov.search(q, s)
-                    } catch (e: Exception) {
-                        synchronized(errors) { errors += "${prov.name}: ${e.message ?: e.javaClass.simpleName}" }
-                        emptyList()
-                    }
+        var pending = active.size
+        active.forEach { prov ->
+            launch {
+                // Dosya imzası yalnızca OpenSubtitles'a gerekiyor; Podnapisi beklemeden başlar
+                val q = if (prov is StremioOpenSubtitlesProvider) buildQuery(p, hash.await()) else base
+                val r = try {
+                    runInterruptible { prov.search(q, s) }
+                } catch (e: Exception) {
+                    lock.withLock { errors += "${prov.name}: ${e.message ?: e.javaClass.simpleName}" }
+                    emptyList()
                 }
-            }.awaitAll()
+                val out = lock.withLock {
+                    results += r.map { it.copy(score = score(it, q)) }
+                    pending--
+                    SubSearchOutcome(
+                        results.distinctBy { it.key }.sortedByDescending { it.score },
+                        errors.toList(),
+                        done = pending == 0,
+                    )
+                }
+                if (out.done) resultCache[p.id] = System.currentTimeMillis() to out
+                send(out)
+            }
         }
-        val results = parts.flatten()
-            .map { it.copy(score = score(it, q)) }
-            .distinctBy { it.key }
-            .sortedByDescending { it.score }
-        SubSearchOutcome(results, errors)
+        if (active.isEmpty()) send(SubSearchOutcome(emptyList(), listOf("Altyazı kaynağı yok"), true))
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun search(p: Playable): SubSearchOutcome =
+        searchFlow(p).lastOrNull() ?: SubSearchOutcome(emptyList(), emptyList())
+
+    /** Ayrıntı ekranı ya da oynatıcı açılınca arka planda aramayı başlatır. */
+    fun prefetch(p: Playable) {
+        if (p.localSubs.isNotEmpty() || p.sidecars.any { it.lang == "tr" }) return
+        resultCache[p.id]?.let { if (System.currentTimeMillis() - it.first < 30 * 60_000) return }
+        bgScope.launch { runCatching { search(p) } }
     }
 
     /** Altyazıyı indirir, UTF-8'e çevirip kaydeder, NAS'a kopyalar ve kütüphaneye işler. */

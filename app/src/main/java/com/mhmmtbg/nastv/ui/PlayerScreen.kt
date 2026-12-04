@@ -196,6 +196,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     fun touch() { lastTouch = System.currentTimeMillis() }
 
     val tv = LocalIsTv.current
+    val vr = LocalIsVr.current
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
 
@@ -240,7 +241,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     // Tam ekran, yatay, ekran açık, sinema ses ayarı (Atmos/passthrough için)
     DisposableEffect(Unit) {
         val window = activity?.window
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // VR panelinde ve TV'de yön kilitlemeye gerek yok
+        if (!vr && !tv) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val ctrl = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         ctrl?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -275,6 +277,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         exo.prepare()
         exo.playWhenReady = true
         refreshExternal(autoSelect = true)
+        // Türkçe altyazı yoksa aramayı hemen arka planda başlat (oynatma hazır olmasını beklemeden)
+        if (settings.autoSubs && activeExt == null && prefs.subFile != "") Services.subs.prefetch(p)
 
         if (settings.autoSubs && activeExt == null && prefs.subFile != "") {
             var waited = 0
@@ -464,7 +468,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                         change.consume()
                         acc += drag
                         if (mode == 0 && acc.getDistance() > 28f) {
-                            mode = if (abs(acc.x) > abs(acc.y)) 1 else if (startX < size.width / 2f) 3 else 2
+                            mode = if (abs(acc.x) > abs(acc.y)) 1 else if (startX < size.width / 2f && !vr) 3 else 2
                         }
                         when (mode) {
                             1 -> {

@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -53,7 +57,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val tv = isTv()
+        val vr = !tv && isVr()
         setContent {
+            val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+            val wide = !tv && (vr || (cfg.screenWidthDp >= 600 && cfg.screenHeightDp >= 480))
             val dark = tv || isSystemInDarkTheme()
             androidx.compose.runtime.LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -63,7 +70,11 @@ class MainActivity : ComponentActivity() {
                     else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
                 )
             }
-            androidx.compose.runtime.CompositionLocalProvider(com.mhmmtbg.nastv.ui.LocalIsTv provides tv) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.mhmmtbg.nastv.ui.LocalIsTv provides tv,
+                com.mhmmtbg.nastv.ui.LocalWide provides wide,
+                com.mhmmtbg.nastv.ui.LocalIsVr provides vr,
+            ) {
                 NasTvTheme(forceDark = tv) { if (tv) com.mhmmtbg.nastv.ui.tv.TvRoot() else AppRoot() }
             }
         }
@@ -73,6 +84,17 @@ class MainActivity : ComponentActivity() {
         val ui = getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager
         return ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    }
+
+    /** Meta Quest / Pico / Android XR gözlükleri: uygulama orada 2B panel olarak çalışır. */
+    private fun isVr(): Boolean {
+        val id = (android.os.Build.MANUFACTURER + " " + android.os.Build.BRAND + " " + android.os.Build.MODEL).lowercase()
+        val pm = packageManager
+        return id.contains("oculus") || id.contains("quest") || id.contains("pico") ||
+            listOf(
+                "android.software.xr.api.spatial", "android.software.xr.immersive",
+                "oculus.software.handtracking", "android.hardware.vr.headtracking",
+            ).any { pm.hasSystemFeature(it) }
     }
 
     override fun onStart() {
@@ -123,6 +145,51 @@ private fun TabBar(nav: NavHostController, current: String?) {
 }
 
 @Composable
+private fun SideRail(nav: NavHostController, current: String?) {
+    val p = pal
+    Row(Modifier.fillMaxHeight()) {
+        Column(
+            Modifier.fillMaxHeight().width(96.dp).background(p.bg).statusBarsPadding().navigationBarsPadding()
+                .padding(top = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Glyph(Ico.Play, p.accent, 26.dp)
+            Spacer(Modifier.height(22.dp))
+            tabs.forEach { t ->
+                val sel = current == t.route
+                Column(
+                    Modifier.padding(vertical = 6.dp).width(76.dp)
+                        .background(if (sel) p.fill else androidx.compose.ui.graphics.Color.Transparent, com.mhmmtbg.nastv.ui.R12)
+                        .tap {
+                            if (!sel) nav.navigate(t.route) {
+                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Glyph(t.icon, if (sel) p.accent else p.label3, 24.dp)
+                    Spacer(Modifier.height(4.dp))
+                    Txt(t.label, Type.caption2, if (sel) p.accent else p.label3, maxLines = 1)
+                }
+            }
+        }
+        Box(Modifier.fillMaxHeight().width(0.6.dp).background(p.separator))
+    }
+}
+
+/** Geniş ekranda ayar türü ekranları okunaklı genişlikte ortalar. */
+@Composable
+private fun Readable(content: @Composable () -> Unit) {
+    if (!com.mhmmtbg.nastv.ui.LocalWide.current) return content()
+    Box(Modifier.fillMaxSize().background(pal.bg), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = 720.dp)) { content() }
+    }
+}
+
+@Composable
 fun AppRoot() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -130,7 +197,10 @@ fun AppRoot() {
     val showBar = tabs.any { it.route == route }
     val p = pal
 
-    Column(Modifier.fillMaxSize().background(p.bg)) {
+    val wide = com.mhmmtbg.nastv.ui.LocalWide.current
+    Row(Modifier.fillMaxSize().background(p.bg)) {
+    if (wide && showBar) SideRail(nav, route)
+    Column(Modifier.weight(1f).fillMaxHeight()) {
         Box(Modifier.weight(1f)) {
             NavHost(nav, startDestination = "home") {
                 composable("home") { HomeScreen(nav) }
@@ -143,10 +213,10 @@ fun AppRoot() {
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
                 ) { LibraryScreen(nav, movies = false, initialGenre = it.arguments?.getString("genre")) }
                 composable("search") { SearchScreen(nav) }
-                composable("settings") { SettingsScreen(nav) }
-                composable("setup") { SetupScreen(nav) }
-                composable("folders") { FoldersScreen(nav) }
-                composable("hidden") { HiddenScreen(nav) }
+                composable("settings") { Readable { SettingsScreen(nav) } }
+                composable("setup") { Readable { SetupScreen(nav) } }
+                composable("folders") { Readable { FoldersScreen(nav) } }
+                composable("hidden") { Readable { HiddenScreen(nav) } }
                 composable("movie/{id}") { MovieDetailScreen(nav, it.arguments?.getString("id") ?: "") }
                 composable("show/{id}") { ShowDetailScreen(nav, it.arguments?.getString("id") ?: "") }
                 composable("player/{id}") {
@@ -154,7 +224,8 @@ fun AppRoot() {
                 }
             }
         }
-        if (showBar) TabBar(nav, route)
+        if (showBar && !wide) TabBar(nav, route)
+    }
     }
 }
 

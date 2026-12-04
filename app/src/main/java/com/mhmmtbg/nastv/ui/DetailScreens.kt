@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 private fun Hero(image: String?, title: String, onBack: () -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+    val ratio = if (LocalWide.current) 21f / 9f else 16f / 10f
+    Box(Modifier.layoutBleed(sideGutter()).fillMaxWidth().aspectRatio(ratio)) {
         Artwork(image, title, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
         TopBackButton(onBack)
     }
@@ -179,10 +181,14 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
     val pr = progress[id]
     val resumable = pr?.inProgress == true
     val hasTr = m.localSubs.isNotEmpty() || m.subs.any { it.lang == "tr" }
+    LaunchedEffect(m.id) { repo.findPlayable(m.id)?.let { Services.subs.prefetch(it) } }
 
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
-        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+        contentPadding = PaddingValues(
+            start = sideGutter(), end = sideGutter(),
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item { Hero(m.backdrop ?: m.poster, m.displayTitle) { nav.popBackStack() } }
@@ -288,11 +294,15 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
     val upNext = remember(s, progress) { repo.upNext(s, progress) }
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(s, selSeason) { s.episodes.filter { it.season == selSeason }.sortedBy { it.episode } }
+    LaunchedEffect(upNext?.id) { upNext?.let { e -> repo.findPlayable(e.id)?.let { Services.subs.prefetch(it) } } }
     val seen = s.episodes.count { progress[it.id]?.watched == true }
 
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
-        contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+        contentPadding = PaddingValues(
+            start = sideGutter(), end = sideGutter(),
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+        ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item { Hero(s.backdrop ?: s.poster, s.displayTitle) { nav.popBackStack() } }

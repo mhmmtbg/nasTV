@@ -40,8 +40,14 @@ fun SubtitleSearchSheet(playable: Playable, onDismiss: () -> Unit, onLoaded: (Su
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(playable.id) {
-        outcome = runCatching { Services.subs.search(playable) }
-            .getOrElse { SubSearchOutcome(emptyList(), listOf(it.message ?: "Hata")) }
+        try {
+            Services.subs.searchFlow(playable).collect {
+                outcome = it
+                loading = !it.done
+            }
+        } catch (e: Exception) {
+            outcome = SubSearchOutcome(outcome?.results ?: emptyList(), listOf(e.message ?: "Hata"))
+        }
         loading = false
     }
 
@@ -52,7 +58,7 @@ fun SubtitleSearchSheet(playable: Playable, onDismiss: () -> Unit, onLoaded: (Su
         )
         Spacer(Modifier.height8())
         when {
-            loading -> Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            loading && (outcome?.results?.isEmpty() != false) -> Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spinner()
                 Spacer(Modifier.width(12.dp))
                 Txt("OpenSubtitles ve Podnapisi'de aranıyor…", Type.callout, p.label2)
@@ -60,6 +66,13 @@ fun SubtitleSearchSheet(playable: Playable, onDismiss: () -> Unit, onLoaded: (Su
             else -> {
                 val o = outcome
                 error?.let { Txt(it, Type.footnote, p.danger, modifier = Modifier.padding(horizontal = 20.dp)) }
+                if (loading) {
+                    Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Spinner(size = 14.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Txt("Diğer kaynaklar aranıyor…", Type.footnote, p.label2)
+                    }
+                }
                 if (o == null || o.results.isEmpty()) {
                     Txt(
                         "Türkçe altyazı bulunamadı." + (o?.errors?.takeIf { it.isNotEmpty() }?.joinToString("\n", "\n") ?: ""),

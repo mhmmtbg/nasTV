@@ -7,6 +7,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -73,6 +75,20 @@ val R16 = RoundedCornerShape(16.dp)
 /** TV'de mi çalışıyoruz (uzaktan kumanda ile odak gezinmesi). */
 val LocalIsTv = androidx.compose.runtime.staticCompositionLocalOf { false }
 
+/** Geniş ekran (tablet, VR paneli): yan menü ve ortalanmış içerik kullanılır. */
+val LocalWide = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** VR gözlüğü (Meta Quest, Android XR, Pico) içinde panel olarak mı çalışıyoruz. */
+val LocalIsVr = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Geniş ekranda okunabilir içerik genişliği için yan boşluk. */
+@Composable
+fun sideGutter(maxContent: Dp = 880.dp): Dp {
+    if (!LocalWide.current) return 0.dp
+    val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 96.dp
+    return ((w - maxContent) / 2).coerceAtLeast(16.dp)
+}
+
 /**
  * Tıklamada dalga efekti olmadan (sade) tıklanabilirlik.
  * TV'de odaklanınca vurgu renginde ince bir çerçeve çizilir (gölge/parıltı yok).
@@ -81,7 +97,14 @@ val LocalIsTv = androidx.compose.runtime.staticCompositionLocalOf { false }
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val tv = LocalIsTv.current
-    if (!tv) return this.clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+    if (!tv) {
+        // Fare / VR kumanda ışını ile üzerine gelince hafif bir zemin tonu
+        val hovered by src.collectIsHoveredAsState()
+        return this
+            .hoverable(src, enabled)
+            .background(if (hovered && enabled) pal.label.copy(alpha = 0.07f) else Color.Transparent, R10)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+    }
     var focused by remember { mutableStateOf(false) }
     val accent = pal.accent
     return this

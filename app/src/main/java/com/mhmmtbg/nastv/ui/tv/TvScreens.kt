@@ -530,6 +530,7 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
     val pr = progress[id]
     val resumable = pr?.inProgress == true
     val hasTr = m.localSubs.isNotEmpty() || m.subs.any { it.lang == "tr" }
+    LaunchedEffect(m.id) { repo.findPlayable(m.id)?.let { Services.subs.prefetch(it) } }
 
     Column(Modifier.fillMaxSize().background(p.bg).verticalScroll(rememberScrollState())) {
         TvDetailTop(
@@ -605,6 +606,7 @@ fun TvShowDetail(nav: NavHostController, id: String) {
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
     val eps = remember(s, selSeason) { s.episodes.filter { it.season == selSeason }.sortedBy { it.episode } }
     val seen = s.episodes.count { progress[it.id]?.watched == true }
+    LaunchedEffect(upNext?.id) { upNext?.let { e -> repo.findPlayable(e.id)?.let { Services.subs.prefetch(it) } } }
 
     Column(Modifier.fillMaxSize().background(p.bg).verticalScroll(rememberScrollState())) {
         TvDetailTop(

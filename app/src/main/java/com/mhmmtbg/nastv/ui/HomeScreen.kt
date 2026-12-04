@@ -79,6 +79,7 @@ fun HomeScreen(nav: NavHostController) {
     val settings by Services.settings.flow.collectAsState()
 
     val cont = remember(lib, progress) { repo.continueWatching(lib, progress) }
+    val posterW = if (LocalWide.current) 150.dp else 122.dp
     val recentMovies = remember(lib) { lib.movies.sortedByDescending { it.addedAt }.take(20) }
     val recentEpisodes = remember(lib) {
         lib.shows.flatMap { s -> s.episodes.map { s to it } }.sortedByDescending { it.second.addedAt }.take(20)
@@ -157,10 +158,12 @@ fun HomeScreen(nav: NavHostController) {
         if (features.isNotEmpty()) item {
             val pager = rememberPagerState { features.size }
             Column {
+                val wide = LocalWide.current
                 HorizontalPager(
                     state = pager,
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    pageSpacing = 12.dp,
+                    pageSpacing = if (wide) 20.dp else 12.dp,
+                    pageSize = if (wide) androidx.compose.foundation.pager.PageSize.Fixed(560.dp) else androidx.compose.foundation.pager.PageSize.Fill,
                 ) { i ->
                     val f = features[i]
                     Column(Modifier.fillMaxWidth()) {
@@ -209,7 +212,7 @@ fun HomeScreen(nav: NavHostController) {
                     val pr = progress[m.id]
                     PosterTile(
                         m.displayTitle, m.displayYear?.toString(), m.poster,
-                        pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true, width = 122.dp,
+                        pr?.takeIf { it.inProgress }?.fraction, pr?.watched == true, width = posterW,
                     ) { nav.navigate("movie/${m.id}") }
                 }
             }
@@ -229,7 +232,7 @@ fun HomeScreen(nav: NavHostController) {
         if (shows.isNotEmpty()) item {
             Shelf("Diziler", "Tümü", { nav.navigate("shows") }) {
                 items(shows, key = { it.id }) { s ->
-                    PosterTile(s.displayTitle, "${s.episodes.size} bölüm", s.poster, null, false, width = 122.dp) {
+                    PosterTile(s.displayTitle, "${s.episodes.size} bölüm", s.poster, null, false, width = posterW) {
                         nav.navigate("show/${s.id}")
                     }
                 }
@@ -241,7 +244,7 @@ fun HomeScreen(nav: NavHostController) {
                 items(topMovies, key = { it.id }) { m ->
                     PosterTile(
                         m.displayTitle, fmtRating(m.rating)?.let { "IMDb $it" }, m.poster,
-                        null, progress[m.id]?.watched == true, width = 122.dp,
+                        null, progress[m.id]?.watched == true, width = posterW,
                     ) { nav.navigate("movie/${m.id}") }
                 }
             }
