@@ -19,6 +19,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import com.mhmmtbg.nastv.ui.MediaInfoChips
+import com.mhmmtbg.nastv.ui.openTrailer
+import com.mhmmtbg.nastv.ui.openOffer
+import com.mhmmtbg.nastv.ui.DState
+import com.mhmmtbg.nastv.ui.rememberOffers
+import com.mhmmtbg.nastv.ui.rememberDItem
+import com.mhmmtbg.nastv.ui.rememberCatalog
+import com.mhmmtbg.nastv.ui.discoverRoute
+import com.mhmmtbg.nastv.ui.rememberOnlineSearch
 import com.mhmmtbg.nastv.ui.RatingsRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,6 +108,7 @@ private val TABS = listOf(
     Triple("home", "Ana Sayfa", Ico.Home),
     Triple("movies", "Filmler", Ico.Film),
     Triple("shows", "Diziler", Ico.Tv),
+    Triple("discover", "Keşfet", Ico.Sparkle),
     Triple("personal", "Kişisel", Ico.Photo),
     Triple("search", "Ara", Ico.Search),
     Triple("settings", "Ayarlar", Ico.Gear),
@@ -137,6 +146,9 @@ fun TvRoot() {
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
                 ) { TvLibrary(nav, movies = false, initialGenre = it.arguments?.getString("genre")) }
                 composable("search") { TvSearch(nav) }
+                composable("discover") { TvDiscover(nav) }
+                composable("dmovie/{imdb}") { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = false) }
+                composable("dshow/{imdb}") { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = true) }
                 composable("personal") { com.mhmmtbg.nastv.ui.PersonalScreen(nav) }
                 composable("personalFolders") { TvNarrow { com.mhmmtbg.nastv.ui.PersonalFoldersScreen(nav) } }
                 composable("viewer/{kind}/{id}") {
@@ -305,6 +317,11 @@ fun TvHome(nav: NavHostController) {
         lib.movies.flatMap { it.genres }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(5)
     }
     var hero by remember { mutableStateOf<Hero?>(null) }
+    val itemsMap by repo.items.collectAsState()
+    val arrived = remember(lib, itemsMap, progress) {
+        repo.watchlistOf(itemsMap).mapNotNull { e -> repo.localRouteFor(e.imdb, lib)?.let { r -> e to r } }
+            .filter { (_, r) -> progress[r.substringAfter('/')]?.watched != true }
+    }
 
     if (!settings.configured) {
         Column(Modifier.fillMaxSize().padding(TvPad), verticalArrangement = Arrangement.Center) {
@@ -365,6 +382,16 @@ fun TvHome(nav: NavHostController) {
                                         },
                                     ) { nav.navigate("player/${pl.id}") }
                                 }
+                            }
+                        }
+                    }
+                    if (arrived.isNotEmpty()) item(key = "arrived") {
+                        TvShelf("Listendekiler kütüphanede") {
+                            items(arrived, key = { it.first.imdb }) { (e, route) ->
+                                TvPoster(
+                                    e.title, "Artık NAS'ta", e.poster, null, false,
+                                    onFocus = { hero = Hero(e.title, null, "İzleyeceklerim listesinden · kütüphaneye eklendi", null, e.poster, emptyList()) },
+                                ) { nav.navigate(route) }
                             }
                         }
                     }
@@ -516,6 +543,7 @@ fun TvSearch(nav: NavHostController) {
     val lib by Services.repo.shown.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
     val field = remember { FocusRequester() }
+    val (onlineLoading, online) = rememberOnlineSearch(q)
     val results = remember(lib, q) {
         val n = normalizeForSearch(q.trim())
         if (n.length < 2) emptyList<Triple<String, String, Pair<String?, String?>>>()
@@ -544,6 +572,21 @@ fun TvSearch(nav: NavHostController) {
         }
         items(results, key = { it.first }) { r ->
             TvPoster(r.second, r.third.second, r.third.first, null, false) { nav.navigate(r.first) }
+        }
+        val localImdb = remember(lib) { (lib.movies.mapNotNull { it.imdbId } + lib.shows.mapNotNull { it.imdbId }).toSet() }
+        val extra = online.filter { it.imdbId !in localImdb }
+        if (q.trim().length >= 2 && (extra.isNotEmpty() || onlineLoading)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Kütüphane dışında", TvType.shelf)
+                    if (onlineLoading) { Spacer(Modifier.width(10.dp)); Spinner(size = 16.dp) }
+                }
+            }
+            items(extra, key = { "o:" + it.imdbId }) { h ->
+                TvPoster(h.title, listOfNotNull(if (h.type == "series") "Dizi" else "Film", h.year?.toString()).joinToString(" · "), h.poster, null, false) {
+                    nav.navigate(discoverRoute(h))
+                }
+            }
         }
     }
     AutoFocus(field)
@@ -824,5 +867,207 @@ private fun TvEpisodeCard(e: Episode, fraction: Float?, watched: Boolean, onClic
         val meta = listOfNotNull(fmtRuntime(e.runtime), e.airDate?.let { formatDate(it) }).joinToString(" · ")
         if (meta.isNotBlank()) Txt(meta, Type.caption, p.label3, maxLines = 1)
         e.overview?.let { Txt(it, Type.caption, p.label2, maxLines = if (f) 4 else 2) }
+    }
+}
+
+
+// ---------------- Keşfet ----------------
+
+@Composable
+fun TvDiscover(nav: NavHostController) {
+    val repo = Services.repo
+    val p = pal
+    val items by repo.items.collectAsState()
+    val lib by repo.shown.collectAsState()
+    val watch = remember(items) { repo.watchlistOf(items) }
+    val first = remember { FocusRequester() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var hero by remember { mutableStateOf<Hero?>(null) }
+    val rows = listOf(
+        Triple("Popüler filmler", "movie", "top"),
+        Triple("Popüler diziler", "series", "top"),
+        Triple("En yüksek puanlı filmler", "movie", "imdbRating"),
+        Triple("En yüksek puanlı diziler", "series", "imdbRating"),
+    )
+    val catalogs = rows.map { (_, t, c) -> rememberCatalog(t, c) }
+
+    fun heroOf(title: String, year: Int?, poster: String?, local: Boolean, kind: String) =
+        Hero(title, null, listOfNotNull(kind, year?.toString(), if (local) "Kütüphanende" else null).joinToString("  ·  "), null, poster, emptyList())
+
+    Box(Modifier.fillMaxSize()) {
+        TvBackdrop(hero?.image, widthFraction = 0.5f)
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(170.dp).padding(start = TvPad, end = TvPad, top = 26.dp)) {
+                Column(Modifier.weight(1f).align(Alignment.Bottom)) {
+                    val h = hero
+                    if (h != null) HeroInfo(h, 2) else {
+                        Txt("Keşfet", TvType.hero)
+                        Spacer(Modifier.height(6.dp))
+                        Txt("Tüm filmler ve diziler. Bir film aramak için soldaki Ara'yı kullan.", TvType.body, p.label2)
+                    }
+                }
+                TvClock()
+            }
+            val spec = remember(density) { shelfAlignSpec(with(density) { 34.dp.toPx() }) }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    var firstUsed = false
+                    fun firstMod(): Modifier = if (!firstUsed) { firstUsed = true; Modifier.focusRequester(first) } else Modifier
+                    if (watch.isNotEmpty()) {
+                        val m0 = firstMod()
+                        item(key = "watch") {
+                            TvShelf("İzleyeceklerim") {
+                                itemsIndexed(watch, key = { _, e -> e.imdb }) { i, e ->
+                                    val local = repo.localRouteFor(e.imdb, lib) != null
+                                    TvPoster(
+                                        e.title, if (local) "Kütüphanende" else e.year?.toString(), e.poster, null, local,
+                                        modifier = if (i == 0) m0 else Modifier,
+                                        onFocus = { hero = heroOf(e.title, e.year, e.poster, local, if (e.type == "series") "Dizi" else "Film") },
+                                    ) { nav.navigate(discoverRoute(e)) }
+                                }
+                            }
+                        }
+                    }
+                    rows.forEachIndexed { idx, (title, type, _) ->
+                        val list = catalogs[idx]
+                        if (list.isNotEmpty()) {
+                            val m0 = firstMod()
+                            item(key = title) {
+                                TvShelf(title) {
+                                    itemsIndexed(list, key = { _, h -> h.imdbId }) { i, h ->
+                                        val local = repo.localRouteFor(h.imdbId, lib) != null
+                                        TvPoster(
+                                            h.title, if (local) "Kütüphanende" else h.year?.toString(), h.poster, null, local,
+                                            modifier = if (i == 0) m0 else Modifier,
+                                            onFocus = { hero = heroOf(h.title, h.year, h.poster, local, if (type == "series") "Dizi" else "Film") },
+                                        ) { nav.navigate(discoverRoute(h)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "credit") {
+                        Txt(
+                            "Afiş ve bilgiler Cinemeta, IMDb ve Wikidata'dan; nerede izlenebildiği JustWatch'tan.",
+                            Type.caption, p.label3, modifier = Modifier.padding(horizontal = TvPad, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    AutoFocus(first, catalogs.sumOf { it.size } + watch.size > 0)
+}
+
+@Composable
+fun TvDiscoverDetail(nav: NavHostController, imdb: String, isShow: Boolean) {
+    val p = pal
+    val repo = Services.repo
+    val context = LocalContext.current
+    val items by repo.items.collectAsState()
+    val lib by repo.shown.collectAsState()
+    val local = remember(lib, imdb) { repo.localRouteFor(imdb, lib) }
+    val st = rememberDItem(isShow, imdb)
+    val d = (st as? DState.Ready)?.item
+    val offers = rememberOffers(d)
+    val inList = items["w:$imdb"]?.watch?.removed == false
+    val firstBtn = remember { FocusRequester() }
+
+    if (d == null) {
+        Box(Modifier.fillMaxSize().background(p.bg), contentAlignment = Alignment.Center) {
+            if (st is DState.Failed) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Txt("Bilgiler alınamadı", TvType.hero)
+                    Spacer(Modifier.height(8.dp))
+                    Txt("İnternet bağlantını kontrol edip yeniden dene.", TvType.body, p.label2)
+                    Spacer(Modifier.height(18.dp))
+                    TvButton("Geri", Modifier.focusRequester(firstBtn), icon = Ico.Back) { nav.popBackStack() }
+                }
+                AutoFocus(firstBtn)
+            } else Spinner(size = 28.dp)
+        }
+        return
+    }
+
+    TvDetailScaffold(d.backdrop ?: d.poster) {
+        DetailHeader(
+            d.title, d.logo, d.original,
+            listOfNotNull(
+                if (d.isShow) "Dizi" else null, d.year?.toString(), fmtRuntime(d.runtime),
+                d.genres.take(3).joinToString(", ").ifBlank { null }, d.director?.let { "Yön. $it" },
+            ).joinToString("  ·  "),
+            d.ratingsOrImdb,
+            d.overview,
+            chips = {},
+        ) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (local != null) {
+                    TvButton("Kütüphanende · Aç", Modifier.focusRequester(firstBtn), icon = Ico.Play, primary = true) { nav.navigate(local) }
+                    Spacer(Modifier.width(6.dp))
+                    TvIconButton(if (inList) Ico.CircleCheck else Ico.Plus, if (inList) "Listemde" else "İzleyeceğim", active = inList) {
+                        repo.setWatchlist(d.entry(), !inList)
+                    }
+                } else {
+                    TvButton(
+                        if (inList) "Listemde" else "İzleyeceklerime ekle",
+                        Modifier.focusRequester(firstBtn), icon = if (inList) Ico.CircleCheck else Ico.Plus, primary = !inList,
+                    ) { repo.setWatchlist(d.entry(), !inList) }
+                    Spacer(Modifier.width(6.dp))
+                }
+                d.trailer?.let { t -> TvIconButton(Ico.Film, "Fragman") { openTrailer(context, t) } }
+            }
+        }
+        // Nerede izlenir
+        Column(Modifier.revealOnFocus().padding(horizontal = TvPad, vertical = 22.dp)) {
+            Txt("Nerede izlenir", TvType.shelf)
+            Spacer(Modifier.height(10.dp))
+            when {
+                offers == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(size = 16.dp); Spacer(Modifier.width(8.dp)); Txt("Platformlar aranıyor…", Type.footnote, p.label2)
+                }
+                offers.isEmpty() -> Txt(
+                    if (local != null) "Türkiye'deki platformlarda bulunamadı; kütüphanende var." else "Türkiye'deki platformlarda şu an bulunamadı.",
+                    Type.footnote, p.label2,
+                )
+                else -> androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                        items(offers, key = { it.provider }) { o -> TvOfferCard(o) { openOffer(context, o) } }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Txt("Kaynak: JustWatch", Type.caption2, p.label3)
+        }
+        if (d.cast.isNotEmpty() || d.director != null) {
+            TvShelf("Oyuncular ve ekip", reveal = true) {
+                d.director?.let { dir -> item { TvPersonCard(dir, "Yönetmen", null) } }
+                items(d.cast) { c -> TvPersonCard(c.name, c.character, c.profile) }
+            }
+        }
+        Spacer(Modifier.height(40.dp))
+    }
+    AutoFocus(firstBtn)
+}
+
+@Composable
+private fun TvOfferCard(o: com.mhmmtbg.nastv.net.WatchOffer, onClick: () -> Unit) {
+    val p = pal
+    var f by remember { mutableStateOf(false) }
+    val src = remember { MutableInteractionSource() }
+    Column(
+        Modifier.width(200.dp)
+            .onFocusChanged { f = it.isFocused }
+            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (f) p.label else p.fill)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Txt(o.provider, Type.headline.copy(fontSize = 15.sp), if (f) p.bg else p.label, maxLines = 1)
+        Spacer(Modifier.height(3.dp))
+        Txt((o.kinds + listOfNotNull(o.quality)).joinToString(" · "), Type.caption, if (f) p.bg else p.label2, maxLines = 2)
     }
 }

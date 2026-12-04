@@ -86,5 +86,12 @@ fun SearchScreen(nav: NavHostController) {
         items(results, key = { it.id }) { e ->
             PosterTile(e.title, e.sub, e.poster, null, false) { nav.navigate(e.route) }
         }
+        if (q.trim().length >= 2) item(span = { GridItemSpan(maxLineSpan) }) {
+            ListRow(
+                "\"${q.trim()}\" için tüm filmlerde ve dizilerde ara",
+                icon = Ico.Sparkle, chevron = true,
+                onClick = { nav.navigate("discover?q=" + android.net.Uri.encode(q.trim())) },
+            )
+        }
     }
 }

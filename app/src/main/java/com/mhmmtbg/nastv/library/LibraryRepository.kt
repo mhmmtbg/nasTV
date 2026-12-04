@@ -871,6 +871,54 @@ class LibraryRepository(
         )
     }
 
+    // ---------- Keşfet ----------
+
+    private val discoverCache = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val where = com.mhmmtbg.nastv.net.WhereToWatch(com.mhmmtbg.nastv.Services.http)
+
+    /** Kütüphanede olmayan bir filmin bilgileri (indirilir, bellekte tutulur; kütüphaneye eklenmez). */
+    suspend fun discoverMovie(imdb: String): Movie = withContext(Dispatchers.IO) {
+        (discoverCache["m:$imdb"] as? Movie) ?: enrichMovie(
+            Movie(id = "d:$imdb", path = "", fileName = "", parsedTitle = imdb, imdbId = imdb),
+        ).also { discoverCache["m:$imdb"] = it }
+    }
+
+    suspend fun discoverShow(imdb: String): Show = withContext(Dispatchers.IO) {
+        (discoverCache["s:$imdb"] as? Show) ?: enrichShow(
+            Show(id = "d:$imdb", key = "d:$imdb", parsedTitle = imdb, imdbId = imdb),
+        ).also { discoverCache["s:$imdb"] = it }
+    }
+
+    suspend fun catalog(type: String, id: String, genre: String? = null): List<MetaHit> = withContext(Dispatchers.IO) {
+        val key = "c:$type:$id:$genre"
+        @Suppress("UNCHECKED_CAST")
+        (discoverCache[key] as? List<MetaHit>) ?: meta.catalog(type, id, genre).also { if (it.isNotEmpty()) discoverCache[key] = it }
+    }
+
+    suspend fun whereToWatch(imdb: String, title: String, year: Int?, isShow: Boolean): List<com.mhmmtbg.nastv.net.WatchOffer> =
+        withContext(Dispatchers.IO) {
+            val key = "w:$imdb"
+            @Suppress("UNCHECKED_CAST")
+            (discoverCache[key] as? List<com.mhmmtbg.nastv.net.WatchOffer>)
+                ?: runCatching { where.find(imdb, title, year, isShow) }.getOrDefault(emptyList()).also { discoverCache[key] = it }
+        }
+
+    /** Bu IMDb kimliği kütüphanede varsa yerel ayrıntı sayfasının yolu. */
+    fun localRouteFor(imdb: String, lib: LibraryData = shown.value): String? =
+        lib.movies.firstOrNull { it.imdbId == imdb }?.let { "movie/${it.id}" }
+            ?: lib.shows.firstOrNull { it.imdbId == imdb }?.let { "show/${it.id}" }
+
+    /** İzleyeceklerim listesi (en son eklenen önce). */
+    fun watchlistOf(items: Map<String, ItemPrefs>): List<com.mhmmtbg.nastv.data.WatchEntry> =
+        items.values.mapNotNull { it.watch }.filter { !it.removed }.sortedByDescending { it.addedAt }
+
+    fun inWatchlist(imdb: String): Boolean = _items.value["w:$imdb"]?.watch?.removed == false
+
+    fun setWatchlist(e: com.mhmmtbg.nastv.data.WatchEntry, add: Boolean) {
+        val now = System.currentTimeMillis()
+        setItemPrefs("w:${e.imdb}", ItemPrefs(watch = e.copy(removed = !add, addedAt = if (add) now else e.addedAt)))
+    }
+
     // ---------- Elle eşleştirme ----------
 
     suspend fun searchMeta(type: String, query: String): List<MetaHit> =

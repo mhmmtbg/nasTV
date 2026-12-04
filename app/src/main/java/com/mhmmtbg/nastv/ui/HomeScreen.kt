@@ -79,6 +79,16 @@ fun HomeScreen(nav: NavHostController) {
     val settings by Services.settings.flow.collectAsState()
 
     val cont = remember(lib, progress) { repo.continueWatching(lib, progress) }
+    val itemsMap by repo.items.collectAsState()
+    val arrived = remember(lib, itemsMap, progress) {
+        repo.watchlistOf(itemsMap).mapNotNull { e ->
+            repo.localRouteFor(e.imdb, lib)?.let { r -> e to r }
+        }.filter { (e, r) ->
+            // izlenmiş filmleri gösterme
+            val id = r.substringAfter('/')
+            progress[id]?.watched != true
+        }
+    }
     val posterW = if (LocalWide.current) 150.dp else 122.dp
     val recentMovies = remember(lib) { lib.movies.sortedByDescending { it.addedAt }.take(20) }
     val recentEpisodes = remember(lib) {
@@ -191,6 +201,15 @@ fun HomeScreen(nav: NavHostController) {
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // İzleyeceklerim listesinden kütüphaneye gelenler
+        if (arrived.isNotEmpty()) item {
+            Shelf("Listendekiler kütüphanede", "Keşfet", { nav.navigate("discover") }) {
+                items(arrived, key = { it.first.imdb }) { (e, route) ->
+                    PosterTile(e.title, "Artık NAS'ta", e.poster, null, false, width = posterW) { nav.navigate(route) }
                 }
             }
         }

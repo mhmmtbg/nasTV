@@ -129,3 +129,34 @@ class SmallLogicTest {
         assertEquals(-1, cache.read(1_000_000, out, 0, 10))
     }
 }
+
+class WhereToWatchTest {
+    private fun node(json: String) = com.mhmmtbg.nastv.net.parseObject(json)
+
+    @Test fun groupsOffersPerProvider() {
+        val n = node(
+            """{"content":{"title":"Dune","originalReleaseYear":2021,"externalIds":{"imdbId":"tt1160419"}},
+               "offers":[
+                 {"monetizationType":"FLATRATE","presentationType":"_4K","standardWebURL":"https://a/1","package":{"clearName":"HBO Max"}},
+                 {"monetizationType":"FLATRATE","presentationType":"HD","standardWebURL":"https://a/2","package":{"clearName":"HBO Max"}},
+                 {"monetizationType":"BUY","presentationType":"HD","standardWebURL":"https://b/1","package":{"clearName":"Apple TV"}},
+                 {"monetizationType":"RENT","presentationType":"HD","standardWebURL":"https://b/1","package":{"clearName":"Apple TV"}}
+               ]}"""
+        )
+        val o = com.mhmmtbg.nastv.net.WhereToWatch.offersOf(n)
+        assertEquals(listOf("HBO Max", "Apple TV"), o.map { it.provider })
+        assertEquals(listOf("Abonelik"), o[0].kinds)
+        assertEquals("4K", o[0].quality)
+        assertEquals("https://a/1", o[0].url)
+        assertEquals(listOf("Kirala", "Satın al"), o[1].kinds)
+    }
+
+    @Test fun picksNodeByImdbThenYear() {
+        val a = node("""{"content":{"originalReleaseYear":1984,"externalIds":{"imdbId":"tt0087182"}}}""")
+        val b = node("""{"content":{"originalReleaseYear":2021,"externalIds":{"imdbId":"tt1160419"}}}""")
+        assertEquals(b, com.mhmmtbg.nastv.net.WhereToWatch.pickNode(listOf(a, b), "tt1160419", 2021))
+        val c = node("""{"content":{"originalReleaseYear":2021,"externalIds":{}}}""")
+        assertEquals(c, com.mhmmtbg.nastv.net.WhereToWatch.pickNode(listOf(a, c), "tt9999999", 2021))
+        assertNull(com.mhmmtbg.nastv.net.WhereToWatch.pickNode(listOf(a), "tt9999999", 2021))
+    }
+}

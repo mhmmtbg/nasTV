@@ -235,6 +235,16 @@ class MetaClient(private val http: OkHttpClient) {
         } ?: emptyList()
     }
 
+    /** Cinemeta katalogları: "top" (popüler), "imdbRating" (en yüksek puanlı); isteğe bağlı tür süzgeci. */
+    fun catalog(type: String, id: String, genre: String? = null): List<MetaHit> {
+        val extra = genre?.let { "/genre=${enc(it)}" } ?: ""
+        return getJson("$cinemeta/catalog/$type/$id$extra.json")?.arr("metas")?.objects()?.mapNotNull { m ->
+            val imdb = m.s("imdb_id") ?: m.s("id") ?: return@mapNotNull null
+            if (!imdb.startsWith("tt")) return@mapNotNull null
+            MetaHit(imdb, m.s("name") ?: return@mapNotNull null, yearOf(m, "releaseInfo", "year"), m.s("poster"), type)
+        } ?: emptyList()
+    }
+
     fun meta(type: String, imdb: String): JsonObject? = getJson("$cinemeta/meta/$type/$imdb.json")?.obj("meta")
 
     /** Wikidata üzerinden Türkçe başlık ve Türkçe Vikipedi özeti. */

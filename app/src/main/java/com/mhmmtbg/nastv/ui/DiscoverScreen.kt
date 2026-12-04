@@ -1,0 +1,360 @@
+package com.mhmmtbg.nastv.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import com.mhmmtbg.nastv.Services
+import com.mhmmtbg.nastv.data.CastMember
+import com.mhmmtbg.nastv.data.WatchEntry
+import com.mhmmtbg.nastv.net.MetaHit
+import com.mhmmtbg.nastv.net.WatchOffer
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+
+/** Keşfet ayrıntısı için film ya da dizinin ortak görünümü. */
+data class DItem(
+    val imdb: String,
+    val isShow: Boolean,
+    val title: String,
+    val original: String?,
+    val year: Int?,
+    val runtime: Int?,
+    val genres: List<String>,
+    val overview: String?,
+    val poster: String?,
+    val backdrop: String?,
+    val logo: String?,
+    val rating: Double?,
+    val ratings: Map<String, String>,
+    val cast: List<CastMember>,
+    val director: String?,
+    val trailer: String?,
+    val extra: String?,
+) {
+    fun entry() = WatchEntry(imdb, if (isShow) "series" else "movie", title, year, poster)
+    val ratingsOrImdb: Map<String, String>
+        get() = ratings.ifEmpty { rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() }
+}
+
+sealed class DState {
+    object Loading : DState()
+    object Failed : DState()
+    data class Ready(val item: DItem) : DState()
+}
+
+suspend fun loadDItem(isShow: Boolean, imdb: String): DItem {
+    val repo = Services.repo
+    return if (isShow) {
+        val s = repo.discoverShow(imdb)
+        DItem(
+            imdb, true, s.displayTitle, s.originalTitle, s.displayYear, null, s.genres, s.overview, s.poster, s.backdrop,
+            s.logo, s.rating, s.ratings, s.cast, null, s.trailer, s.status,
+        )
+    } else {
+        val m = repo.discoverMovie(imdb)
+        DItem(
+            imdb, false, m.displayTitle, m.originalTitle, m.displayYear, m.runtime, m.genres, m.overview, m.poster, m.backdrop,
+            m.logo, m.rating, m.ratings, m.cast, m.director, m.trailer, null,
+        )
+    }
+}
+
+@Composable
+fun rememberDItem(isShow: Boolean, imdb: String): DState {
+    val st by produceState<DState>(DState.Loading, imdb, isShow) {
+        value = runCatching { loadDItem(isShow, imdb) }.map { DState.Ready(it) }.getOrElse { DState.Failed }
+    }
+    return st
+}
+
+/** null = yükleniyor */
+@Composable
+fun rememberOffers(item: DItem?): List<WatchOffer>? {
+    val st by produceState<List<WatchOffer>?>(null, item?.imdb) {
+        val i = item ?: return@produceState
+        value = Services.repo.whereToWatch(i.imdb, i.original ?: i.title, i.year, i.isShow)
+    }
+    return st
+}
+
+/** Platform bağlantısını aç: yüklüyse o uygulama, değilse tarayıcı. */
+fun openOffer(context: Context, o: WatchOffer) {
+    val url = o.url
+    val ok = url != null && runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.isSuccess
+    if (!ok) Toast.makeText(context, "Bu cihazda açılamadı; ${o.provider} uygulamasında adıyla arayabilirsin", Toast.LENGTH_LONG).show()
+}
+
+fun openTrailer(context: Context, id: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { Toast.makeText(context, "Fragman açılamadı", Toast.LENGTH_SHORT).show() }
+}
+
+fun discoverRoute(h: MetaHit): String =
+    Services.repo.localRouteFor(h.imdbId) ?: (if (h.type == "series") "dshow/${h.imdbId}" else "dmovie/${h.imdbId}")
+
+fun discoverRoute(e: WatchEntry): String =
+    Services.repo.localRouteFor(e.imdb) ?: (if (e.type == "series") "dshow/${e.imdb}" else "dmovie/${e.imdb}")
+
+/** Film ve dizi araması (internetteki tüm kayıtlar), yazmayı bitirince başlar. */
+@Composable
+fun rememberOnlineSearch(q: String): Pair<Boolean, List<MetaHit>> {
+    var loading by remember { mutableStateOf(false) }
+    val res by produceState(emptyList<MetaHit>(), q) {
+        val t = q.trim()
+        if (t.length < 2) { value = emptyList(); return@produceState }
+        delay(450)
+        loading = true
+        value = runCatching {
+            coroutineScope {
+                val mv = async { Services.repo.searchMeta("movie", t) }
+                val sr = async { Services.repo.searchMeta("series", t) }
+                val a = mv.await(); val b = sr.await()
+                // Filmler ve diziler karışık, sıralamayı koruyarak
+                val out = ArrayList<MetaHit>()
+                val n = maxOf(a.size, b.size)
+                for (i in 0 until n) { a.getOrNull(i)?.let { out += it }; b.getOrNull(i)?.let { out += it } }
+                out.distinctBy { it.imdbId }.take(40)
+            }
+        }.getOrDefault(emptyList())
+        loading = false
+    }
+    return loading to res
+}
+
+private data class Row3(val title: String, val type: String, val catalog: String)
+
+private val DISCOVER_ROWS = listOf(
+    Row3("Popüler filmler", "movie", "top"),
+    Row3("Popüler diziler", "series", "top"),
+    Row3("En yüksek puanlı filmler", "movie", "imdbRating"),
+    Row3("En yüksek puanlı diziler", "series", "imdbRating"),
+)
+
+@Composable
+fun rememberCatalog(type: String, catalog: String): List<MetaHit> {
+    val st by produceState(emptyList<MetaHit>(), type, catalog) {
+        value = runCatching { Services.repo.catalog(type, catalog) }.getOrDefault(emptyList())
+    }
+    return st
+}
+
+// ------------------------------------------------------------ Telefon / tablet
+
+@Composable
+fun DiscoverScreen(nav: NavHostController, initialQuery: String = "") {
+    val p = pal
+    val repo = Services.repo
+    val items by repo.items.collectAsState()
+    val lib by repo.shown.collectAsState()
+    val watch = remember(items) { repo.watchlistOf(items) }
+    var q by rememberSaveable { mutableStateOf(initialQuery) }
+    val (loading, results) = rememberOnlineSearch(q)
+
+    if (q.trim().length >= 2) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(106.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.fillMaxSize().background(p.bg),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) { DiscoverHeader(q) { q = it } }
+            if (loading && results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { Spinner() }
+            } else if (results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState("Sonuç yok", "\"${q.trim()}\" için film ya da dizi bulunamadı.", Ico.Search)
+            }
+            items(results, key = { it.imdbId }) { h ->
+                val local = repo.localRouteFor(h.imdbId, lib) != null
+                PosterTile(
+                    h.title,
+                    listOfNotNull(if (h.type == "series") "Dizi" else "Film", h.year?.toString(), if (local) "Kütüphanende" else null).joinToString(" · "),
+                    h.poster, null, local,
+                ) { nav.navigate(discoverRoute(h)) }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(p.bg),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item { Box(Modifier.padding(horizontal = 20.dp)) { DiscoverHeader(q) { q = it } } }
+        if (watch.isNotEmpty()) item {
+            Shelf("İzleyeceklerim") {
+                items(watch, key = { it.imdb }) { e ->
+                    val local = repo.localRouteFor(e.imdb, lib) != null
+                    PosterTile(e.title, if (local) "Kütüphanende" else e.year?.toString(), e.poster, null, local, width = 110.dp) {
+                        nav.navigate(discoverRoute(e))
+                    }
+                }
+            }
+        }
+        DISCOVER_ROWS.forEach { r ->
+            item(key = r.title) {
+                val list = rememberCatalog(r.type, r.catalog)
+                if (list.isNotEmpty()) Shelf(r.title) {
+                    items(list, key = { it.imdbId }) { h ->
+                        val local = repo.localRouteFor(h.imdbId, lib) != null
+                        PosterTile(h.title, if (local) "Kütüphanende" else h.year?.toString(), h.poster, null, local, width = 110.dp) {
+                            nav.navigate(discoverRoute(h))
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Txt(
+                "Afiş ve bilgiler Cinemeta, IMDb ve Wikidata'dan; nerede izlenebildiği JustWatch'tan.",
+                Type.caption, p.label3, modifier = Modifier.padding(horizontal = 20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverHeader(q: String, onQ: (String) -> Unit) {
+    Column {
+        Box(Modifier.layoutBleed(20.dp)) { LargeTitle("Keşfet", "Tüm filmler ve diziler") }
+        Spacer(Modifier.height(6.dp))
+        SearchField(q, onQ, "Film ya da dizi adı")
+    }
+}
+
+/** Kütüphanede olmayan film/dizi: bilgiler, nerede izlenir, listeye ekle. */
+@Composable
+fun DiscoverDetailScreen(nav: NavHostController, imdb: String, isShow: Boolean) {
+    val p = pal
+    val repo = Services.repo
+    val context = LocalContext.current
+    val items by repo.items.collectAsState()
+    val lib by repo.shown.collectAsState()
+    val local = remember(lib, imdb) { repo.localRouteFor(imdb, lib) }
+    val st = rememberDItem(isShow, imdb)
+    val item = (st as? DState.Ready)?.item
+    val offers = rememberOffers(item)
+    val inList = items["w:$imdb"]?.watch?.removed == false
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(p.bg),
+        contentPadding = PaddingValues(
+            start = sideGutter(), end = sideGutter(),
+            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        when (st) {
+            DState.Loading -> {
+                item { Hero(null, "") { nav.popBackStack() } }
+                item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
+            }
+            DState.Failed -> {
+                item { Hero(null, "") { nav.popBackStack() } }
+                item { EmptyState("Bilgiler alınamadı", "İnternet bağlantını kontrol edip yeniden dene.", Ico.Info) }
+            }
+            is DState.Ready -> {
+                val d = st.item
+                item { Hero(d.backdrop ?: d.poster, d.title) { nav.popBackStack() } }
+                item {
+                    TitleBlock(
+                        d.title, d.original, d.year, fmtRuntime(d.runtime), d.rating, d.extra?.let { if (d.isShow) it else null },
+                        ratings = d.ratingsOrImdb,
+                    )
+                }
+                item {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        if (local != null) {
+                            Pill("Kütüphanende · Aç", icon = Ico.Play, modifier = Modifier.fillMaxWidth()) { nav.navigate(local) }
+                            Spacer(Modifier.height(18.dp))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            ActionTile(if (inList) Ico.CircleCheck else Ico.Plus, if (inList) "Listemde" else "İzleyeceğim", active = inList) {
+                                repo.setWatchlist(d.entry(), !inList)
+                            }
+                            d.trailer?.let { t -> ActionTile(Ico.Film, "Fragman") { openTrailer(context, t) } }
+                        }
+                    }
+                }
+                item { WhereToWatchGroup(offers, local != null) { openOffer(context, it) } }
+                item { GenreChips(d.genres) { } }
+                item { Overview(d.overview) }
+                item { CastShelf(d.cast, d.director) }
+            }
+        }
+    }
+}
+
+@Composable
+fun WhereToWatchGroup(offers: List<WatchOffer>?, inLibrary: Boolean, onOpen: (WatchOffer) -> Unit) {
+    val p = pal
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Txt("Nerede izlenir", Type.headline)
+        Spacer(Modifier.height(8.dp))
+        when {
+            offers == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Spinner(size = 16.dp); Spacer(Modifier.width(8.dp)); Txt("Platformlar aranıyor…", Type.footnote, p.label2)
+            }
+            offers.isEmpty() -> Txt(
+                if (inLibrary) "Türkiye'deki platformlarda bulunamadı; kütüphanende var." else "Türkiye'deki platformlarda şu an bulunamadı.",
+                Type.footnote, p.label2,
+            )
+            else -> Column(Modifier.clip(R12).background(p.group)) {
+                offers.forEachIndexed { i, o ->
+                    if (i > 0) RowDivider()
+                    ListRow(
+                        o.provider,
+                        subtitle = (o.kinds + listOfNotNull(o.quality)).joinToString(" · "),
+                        icon = Ico.Play,
+                        onClick = { onOpen(o) },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Txt("Kaynak: JustWatch", Type.caption2, p.label3)
+    }
+}

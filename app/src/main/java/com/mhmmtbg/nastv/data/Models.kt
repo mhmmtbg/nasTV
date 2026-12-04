@@ -143,7 +143,20 @@ data class ItemPrefs(
     val subRatio: Double = 1.0,
     val subFile: String? = null,
     val audioLang: String? = null,
+    val watch: WatchEntry? = null,
     val updatedAt: Long = 0,
+)
+
+/** "İzleyeceklerim" listesindeki bir film/dizi (NAS'ta eşitlenir; silinince removed=true kalır). */
+@Serializable
+data class WatchEntry(
+    val imdb: String,
+    val type: String,
+    val title: String,
+    val year: Int? = null,
+    val poster: String? = null,
+    val addedAt: Long = 0,
+    val removed: Boolean = false,
 )
 
 @Serializable

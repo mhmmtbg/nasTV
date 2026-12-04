@@ -49,7 +49,7 @@ import com.mhmmtbg.nastv.openGenre
 import kotlinx.coroutines.launch
 
 @Composable
-private fun Hero(image: String?, title: String, onBack: () -> Unit) {
+internal fun Hero(image: String?, title: String, onBack: () -> Unit) {
     val ratio = if (LocalWide.current) 21f / 9f else 16f / 10f
     Box(Modifier.layoutBleed(sideGutter()).fillMaxWidth().aspectRatio(ratio)) {
         Artwork(image, title, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
@@ -58,7 +58,7 @@ private fun Hero(image: String?, title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TitleBlock(
+internal fun TitleBlock(
     title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?, tags: List<String> = emptyList(),
     ratings: Map<String, String> = emptyMap(), media: com.mhmmtbg.nastv.data.MediaInfo? = null, subNote: String? = null, showMedia: Boolean = false,
 ) {
@@ -111,7 +111,7 @@ private fun InfoGroup(rows: List<Pair<String, String>>) {
 }
 
 @Composable
-private fun GenreChips(genres: List<String>, onClick: (String) -> Unit) {
+internal fun GenreChips(genres: List<String>, onClick: (String) -> Unit) {
     if (genres.isEmpty()) return
     val p = pal
     LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -124,7 +124,7 @@ private fun GenreChips(genres: List<String>, onClick: (String) -> Unit) {
 }
 
 @Composable
-private fun Overview(text: String?) {
+internal fun Overview(text: String?) {
     val p = pal
     var open by remember { mutableStateOf(false) }
     if (text.isNullOrBlank()) return
@@ -135,7 +135,7 @@ private fun Overview(text: String?) {
 }
 
 @Composable
-private fun CastShelf(cast: List<CastMember>, director: String?) {
+internal fun CastShelf(cast: List<CastMember>, director: String?) {
     if (cast.isEmpty() && director == null) return
     val p = pal
     Column {
