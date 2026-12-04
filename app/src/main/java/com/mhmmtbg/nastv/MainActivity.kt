@@ -52,8 +52,9 @@ import com.mhmmtbg.nastv.ui.tap
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val tv = isTv()
         setContent {
-            val dark = isSystemInDarkTheme()
+            val dark = tv || isSystemInDarkTheme()
             androidx.compose.runtime.LaunchedEffect(dark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
@@ -62,8 +63,16 @@ class MainActivity : ComponentActivity() {
                     else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
                 )
             }
-            NasTvTheme { AppRoot() }
+            androidx.compose.runtime.CompositionLocalProvider(com.mhmmtbg.nastv.ui.LocalIsTv provides tv) {
+                NasTvTheme(forceDark = tv) { if (tv) com.mhmmtbg.nastv.ui.tv.TvRoot() else AppRoot() }
+            }
         }
+    }
+
+    private fun isTv(): Boolean {
+        val ui = getSystemService(UI_MODE_SERVICE) as android.app.UiModeManager
+        return ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
     }
 
     override fun onStart() {

@@ -6,6 +6,10 @@ import android.content.ContextWrapper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -66,11 +70,24 @@ val R10 = RoundedCornerShape(10.dp)
 val R12 = RoundedCornerShape(12.dp)
 val R16 = RoundedCornerShape(16.dp)
 
-/** Tıklamada dalga efekti olmadan (sade) tıklanabilirlik. */
+/** TV'de mi çalışıyoruz (uzaktan kumanda ile odak gezinmesi). */
+val LocalIsTv = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * Tıklamada dalga efekti olmadan (sade) tıklanabilirlik.
+ * TV'de odaklanınca vurgu renginde ince bir çerçeve çizilir (gölge/parıltı yok).
+ */
 @Composable
 fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
-    return this.clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+    val tv = LocalIsTv.current
+    if (!tv) return this.clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+    var focused by remember { mutableStateOf(false) }
+    val accent = pal.accent
+    return this
+        .onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 2.5.dp else 0.dp, if (focused) accent else Color.Transparent, R10)
+        .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
 }
 
 @Composable

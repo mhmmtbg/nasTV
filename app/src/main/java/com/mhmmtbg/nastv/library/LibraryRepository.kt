@@ -17,6 +17,7 @@ import com.mhmmtbg.nastv.data.stableId
 import com.mhmmtbg.nastv.net.LenientJson
 import com.mhmmtbg.nastv.net.MetaClient
 import com.mhmmtbg.nastv.net.MetaHit
+import com.mhmmtbg.nastv.net.Person
 import com.mhmmtbg.nastv.net.arr
 import com.mhmmtbg.nastv.net.i
 import com.mhmmtbg.nastv.net.obj
@@ -57,6 +58,9 @@ data class ScanState(
     val total: Int = 0,
     val error: String? = null,
 )
+
+/** Bilgi şeması sürümü; artınca kayıtlı öğeler bir kez yeniden zenginleştirilir. */
+const val META_VERSION = 2
 
 data class SyncState(
     val lastSync: Long = 0,
@@ -570,8 +574,14 @@ class LibraryRepository(
     private suspend fun fetchMetadata(force: Boolean) = coroutineScope {
         val lib = _library.value
         val s = settings.current
-        val movies = lib.movies.filter { (force && !NameParser.isPersonal(it.fileName)) || !it.metaTried }
-        val shows = lib.shows.filter { force || !it.metaTried || it.episodes.any { e -> !e.metaTried } }
+        val movies = lib.movies.filter {
+            (force && !NameParser.isPersonal(it.fileName)) || !it.metaTried ||
+                (it.imdbId != null && it.metaVersion < META_VERSION)
+        }
+        val shows = lib.shows.filter {
+            force || !it.metaTried || it.episodes.any { e -> !e.metaTried } ||
+                (it.imdbId != null && it.metaVersion < META_VERSION)
+        }
         val total = movies.size + shows.size
         if (total == 0) return@coroutineScope
         val done = AtomicInteger(0)
@@ -641,6 +651,26 @@ class LibraryRepository(
         return links.ifEmpty { strList(d, "cast") }.take(20).map { CastMember(it) }
     }
 
+    /** Cinemeta oyuncularına Wikidata/TVmaze fotoğraflarını ekler; Cinemeta boşsa onların listesini kullanır. */
+    private fun withPhotos(base: List<CastMember>, people: List<Person>): List<CastMember> {
+        if (people.isEmpty()) return base
+        if (base.isEmpty()) return people.take(20).map { CastMember(it.name, it.character ?: "", it.photo) }
+        val byName = people.associateBy { MetaClient.normName(it.name) }
+        val merged = base.map { c ->
+            val p = byName[MetaClient.normName(c.name)]
+            if (p == null) c else c.copy(
+                profile = c.profile ?: p.photo,
+                character = c.character.ifBlank { p.character ?: "" },
+            )
+        }
+        // Cinemeta'da adı farklı yazılmış ama fotoğraflı oyuncu çoksa onların listesini tercih et
+        val mergedPhotos = merged.count { it.profile != null }
+        val peoplePhotos = people.take(20).count { it.photo != null }
+        return if (peoplePhotos > mergedPhotos * 2 && peoplePhotos >= 4)
+            people.take(20).map { CastMember(it.name, it.character ?: "", it.photo) }
+        else merged
+    }
+
     private fun peopleOf(d: JsonObject?, extrasKey: String, linkCat: String, plain: String): List<String> {
         if (d == null) return emptyList()
         val ex = d.obj("app_extras")?.arr(extrasKey)?.objects()?.mapNotNull { it.s("name") } ?: emptyList()
@@ -687,9 +717,10 @@ class LibraryRepository(
             rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
             runtime = MetaClient.runtimeMinutes(d?.s("runtime")),
             genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
-            cast = castOf(d),
+            cast = withPhotos(castOf(d), runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList())),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
+            metaVersion = META_VERSION,
         )
     }
 
@@ -727,13 +758,18 @@ class LibraryRepository(
             logo = d?.s("logo"),
             rating = d?.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
             genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
-            cast = castOf(d),
+            cast = withPhotos(
+                castOf(d),
+                runCatching { meta.tvmazeCast(imdb) }.getOrDefault(emptyList())
+                    .ifEmpty { runCatching { meta.wikidataCast(imdb) }.getOrDefault(emptyList()) },
+            ),
             writers = peopleOf(d, "writers", "Writers", "writer").take(4),
             country = d?.s("country"),
             trailer = trailerOf(d),
             status = d?.s("status"),
             metaTried = true,
             metaAt = System.currentTimeMillis(),
+            metaVersion = META_VERSION,
             episodes = eps,
         )
     }

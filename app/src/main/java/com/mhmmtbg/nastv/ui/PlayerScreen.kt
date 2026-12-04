@@ -5,6 +5,16 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.mhmmtbg.nastv.ui.tv.TvButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -185,6 +195,10 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
     fun touch() { lastTouch = System.currentTimeMillis() }
 
+    val tv = LocalIsTv.current
+    val rootFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+
     fun saveNow() {
         val d = exo.duration
         if (d > 0 && d != C.TIME_UNSET) repo.saveProgress(idState.value, exo.currentPosition, d)
@@ -343,12 +357,46 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         exo.seekTo((exo.currentPosition + ms).coerceIn(0, d))
     }
 
+    fun togglePlay() {
+        if (exo.isPlaying) exo.pause() else exo.play()
+    }
+
+    // TV: kontroller açıkken Geri tuşu önce onları kapatır
+    BackHandler(enabled = tv && controls && !showTracks && !showSync && !showSearch) { controls = false }
+    LaunchedEffect(controls, tv) {
+        if (!tv) return@LaunchedEffect
+        delay(60)
+        runCatching { if (controls) playFocus.requestFocus() else rootFocus.requestFocus() }
+    }
+
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val subScale = settings.subScale
     val white15 = Color(0x26FFFFFF)
     val white20 = Color(0x33FFFFFF)
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { e ->
+                if (!tv || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                touch()
+                when (e.key) {
+                    Key.MediaPlayPause -> { togglePlay(); controls = true; true }
+                    Key.MediaPlay -> { exo.play(); true }
+                    Key.MediaPause -> { exo.pause(); controls = true; true }
+                    Key.MediaFastForward -> { seekBy(30_000); tapFlash = true to System.nanoTime(); true }
+                    Key.MediaRewind -> { seekBy(-30_000); tapFlash = false to System.nanoTime(); true }
+                    else -> if (controls) false else when (e.key) {
+                        Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
+                        Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
+                        Key.DirectionUp, Key.DirectionDown, Key.Menu -> { controls = true; true }
+                        else -> false
+                    }
+                }
+            },
+    ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -500,7 +548,52 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         }
 
         // Kontroller (boş alanlardaki dokunuşlar alttaki el hareketi katmanına geçer)
-        if (controls) {
+        if (controls && tv) {
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)))
+            Column(Modifier.align(Alignment.TopStart).padding(horizontal = 48.dp, vertical = 32.dp)) {
+                Txt(playable?.title ?: "", Type.largeTitle, Color.White, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    playable?.subtitle?.let {
+                        Txt(it, Type.callout, Color(0xFFD5D0C6), maxLines = 1)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    badges.take(5).forEach { b ->
+                        Box(
+                            Modifier.padding(end = 6.dp).clip(R6).background(white20)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        ) { Txt(b, Type.caption, Color.White, maxLines = 1) }
+                    }
+                }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 48.dp, vertical = 32.dp)) {
+                ProgressBar(if (duration > 0) position.toFloat() / duration else 0f, height = 5.dp)
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    Txt(fmtTime(position), Type.subhead, Color.White)
+                    Spacer(Modifier.weight(1f))
+                    Txt("−" + fmtTime((duration - position).coerceAtLeast(0)), Type.subhead, Color.White)
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvButton("10 sn", icon = Ico.Rewind) { seekBy(-10_000); touch() }
+                    TvButton(if (playing) "Duraklat" else "Oynat", Modifier.focusRequester(playFocus), icon = if (playing) Ico.Pause else Ico.Play, primary = true) {
+                        togglePlay(); touch()
+                    }
+                    TvButton("10 sn", icon = Ico.Forward) { seekBy(10_000); touch() }
+                    TvButton("Altyazı ve ses", icon = Ico.Captions) { showTracks = true; touch() }
+                    if (activeExt != null) TvButton("Zamanlama", icon = Ico.Clock) { showSync = true; touch() }
+                    TvButton(if (zoom) "Tüm görüntü" else "Doldur", icon = if (zoom) Ico.Shrink else Ico.Expand) { zoom = !zoom; touch() }
+                    if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
+                        TvButton("Sonraki bölüm", icon = Ico.Next) {
+                            saveNow()
+                            repo.nextEpisode(currentId)?.let { currentId = it.id }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (controls && !tv) {
             Box(Modifier.fillMaxSize().background(Color(0x59000000)))
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

@@ -85,8 +85,8 @@ object Type {
 }
 
 @Composable
-fun NasTvTheme(content: @Composable () -> Unit) {
-    val p = if (isSystemInDarkTheme()) DarkPalette else LightPalette
+fun NasTvTheme(forceDark: Boolean = false, content: @Composable () -> Unit) {
+    val p = if (forceDark || isSystemInDarkTheme()) DarkPalette else LightPalette
     val scheme = if (p.dark) darkColorScheme(
         primary = p.accent, onPrimary = p.onAccent, background = p.bg, onBackground = p.label,
         surface = p.bg, onSurface = p.label, surfaceVariant = p.fill, onSurfaceVariant = p.label2,

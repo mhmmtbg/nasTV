@@ -21,6 +21,9 @@ data class MetaHit(
 
 data class TrInfo(val title: String?, val overview: String?)
 
+/** Oyuncu ve fotoğrafı (Wikidata / TVmaze). */
+data class Person(val name: String, val character: String?, val photo: String?)
+
 /**
  * Anahtar gerektirmeyen açık kaynaklar:
  *  - Cinemeta (Stremio'nun açık meta servisi): arama, afiş, arka plan, özet, oyuncular, bölümler
@@ -133,6 +136,61 @@ class MetaClient(private val http: OkHttpClient) {
         return TrInfo(label ?: wikiTitle, extract)
     }
 
+
+    /**
+     * Wikidata SPARQL: filmin/dizinin oyuncu kadrosu ve Wikimedia Commons fotoğrafları (anahtarsız).
+     */
+    fun wikidataCast(imdb: String): List<Person> {
+        val q = """
+            SELECT ?actor ?actorLabel ?image ?ord ?roleLabel ?charName WHERE {
+              ?film wdt:P345 "$imdb" .
+              ?film p:P161 ?st .
+              ?st ps:P161 ?actor .
+              OPTIONAL { ?actor wdt:P18 ?image . }
+              OPTIONAL { ?st pq:P1545 ?ord . }
+              OPTIONAL { ?st pq:P453 ?role . }
+              OPTIONAL { ?st pq:P4633 ?charName . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "tr,en". }
+            } LIMIT 80
+        """.trimIndent()
+        val url = "https://query.wikidata.org/sparql".toHttpUrl().newBuilder()
+            .addQueryParameter("query", q)
+            .addQueryParameter("format", "json")
+            .build().toString()
+        val rows = getJson(url)?.obj("results")?.arr("bindings")?.objects() ?: return emptyList()
+        fun v(o: JsonObject, k: String): String? = o.obj(k)?.s("value")
+        val seen = LinkedHashMap<String, Pair<Int, Person>>()
+        rows.forEachIndexed { idx, r ->
+            val id = v(r, "actor") ?: return@forEachIndexed
+            val name = v(r, "actorLabel")?.takeIf { !it.matches(Regex("""Q\d+""")) } ?: return@forEachIndexed
+            val photo = v(r, "image")?.let { commonsThumb(it) }
+            val role = v(r, "charName") ?: v(r, "roleLabel")?.takeIf { !it.matches(Regex("""Q\d+""")) }
+            val ord = v(r, "ord")?.toIntOrNull() ?: (1000 + idx)
+            val prev = seen[id]
+            if (prev == null) seen[id] = ord to Person(name, role, photo)
+            else seen[id] = minOf(prev.first, ord) to prev.second.copy(
+                photo = prev.second.photo ?: photo, character = prev.second.character ?: role,
+            )
+        }
+        return seen.values.sortedBy { it.first }.map { it.second }
+    }
+
+    /** TVmaze: dizinin oyuncuları ve fotoğrafları (anahtarsız). */
+    fun tvmazeCast(imdb: String): List<Person> {
+        val show = getJson("https://api.tvmaze.com/lookup/shows?imdb=$imdb") ?: return emptyList()
+        val id = show.i("id") ?: return emptyList()
+        val req = Request.Builder().url("https://api.tvmaze.com/shows/$id/cast")
+            .header("User-Agent", META_UA).header("Accept", "application/json").build()
+        val body = http.newCall(req).execute().use { r -> if (!r.isSuccessful) return emptyList(); r.body?.string() ?: "[]" }
+        val arr = LenientJson.parseToJsonElement(body) as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+        return arr.objects().mapNotNull { c ->
+            val person = c.obj("person") ?: return@mapNotNull null
+            val name = person.s("name") ?: return@mapNotNull null
+            val img = person.obj("image")?.let { it.s("medium") ?: it.s("original") }
+            Person(name, c.obj("character")?.s("name"), img?.replace("http://", "https://"))
+        }.distinctBy { it.name }
+    }
+
     companion object {
         private val GENRES = mapOf(
             "action" to "Aksiyon", "adventure" to "Macera", "animation" to "Animasyon", "comedy" to "Komedi",
@@ -146,6 +204,16 @@ class MetaClient(private val http: OkHttpClient) {
         )
 
         fun trGenre(g: String): String = GENRES[g.lowercase().trim()] ?: g
+
+        /** Commons dosya adresini küçük boyutlu, https bağlantıya çevirir. */
+        fun commonsThumb(u: String): String {
+            val https = u.replace("http://", "https://")
+            return if (https.contains("Special:FilePath")) "$https?width=300" else https
+        }
+
+        fun normName(n: String): String =
+            java.text.Normalizer.normalize(n.lowercase(), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "").replace('ı', 'i').replace(Regex("[^a-z0-9]"), "")
 
         fun tmdbProfile(path: String): String =
             if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w185" + (if (path.startsWith("/")) path else "/$path")

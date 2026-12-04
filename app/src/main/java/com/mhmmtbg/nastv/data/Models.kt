@@ -57,6 +57,7 @@ data class Movie(
     val cast: List<CastMember> = emptyList(),
     val metaTried: Boolean = false,
     val metaAt: Long = 0,
+    val metaVersion: Int = 0,
     val subs: List<SubFile> = emptyList(),
     val localSubs: List<SubFile> = emptyList(),
 ) {
@@ -114,6 +115,7 @@ data class Show(
     val trailer: String? = null,
     val metaTried: Boolean = false,
     val metaAt: Long = 0,
+    val metaVersion: Int = 0,
     val episodes: List<Episode> = emptyList(),
 ) {
     val displayTitle: String get() = title ?: parsedTitle

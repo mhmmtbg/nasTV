@@ -31,6 +31,12 @@ object Services {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .followRedirects(true)
+            .addInterceptor { chain ->
+                val r = chain.request()
+                // Wikimedia ve diğer açık servisler tanımlı bir User-Agent ister
+                if (r.header("User-Agent") == null) chain.proceed(r.newBuilder().header("User-Agent", com.mhmmtbg.nastv.net.META_UA).build())
+                else chain.proceed(r)
+            }
             .build()
     }
 

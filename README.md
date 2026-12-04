@@ -23,6 +23,6 @@ Her `main` push'unda GitHub Actions imzalı release APK'sını üretir ve Releas
 
 Not: Güncellemelerin üst üste kurulabilmesi için APK her zaman `keystore/nastv.jks` ile imzalanır. Bu anahtar yalnızca kişisel kullanım içindir.
 
-## Yol haritası
+## Android TV
 
-- Android TV sürümü (Leanback/D-pad arayüzü)
+Aynı APK Android TV / Google TV'ye kurulduğunda kumandaya uygun TV arayüzüyle açılır (ana sayfa önizlemesi, raflar, D-pad ile oynatıcı). Kütüphane, izleme durumu ve ayarlar NAS'taki `.nastv` klasöründen geldiği için telefonla TV aynı veriyi paylaşır.
