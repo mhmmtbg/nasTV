@@ -7,7 +7,6 @@ import com.mhmmtbg.nastv.data.Episode
 import com.mhmmtbg.nastv.data.ItemPrefs
 import com.mhmmtbg.nastv.data.LibraryData
 import com.mhmmtbg.nastv.data.Movie
-import com.mhmmtbg.nastv.data.PersonalItem
 import com.mhmmtbg.nastv.data.Playable
 import com.mhmmtbg.nastv.data.Progress
 import com.mhmmtbg.nastv.data.SettingsStore
@@ -441,9 +440,7 @@ class LibraryRepository(
             walk(s.basePath, s, found)
             val before = _library.value
             val built = build(found, before, s.basePath)
-            _scan.value = ScanState(true, "Kişisel klasörler taranıyor…")
-            val personal = buildPersonal(found, s, _library.value.personal)
-            _library.value = built.copy(personal = personal)
+            _library.value = built
             saveLocal()
             fetchMetadata(forceMeta)
             saveLocal()
@@ -541,78 +538,6 @@ class LibraryRepository(
         return LibraryData(movies, shows, System.currentTimeMillis())
     }
 
-    // ---------- Kişisel fotoğraf / videolar ----------
-
-    private fun walkPersonal(s: AppSettings): List<Triple<String, String, com.mhmmtbg.nastv.smb.SmbEntry>> {
-        val out = ArrayList<Triple<String, String, com.mhmmtbg.nastv.smb.SmbEntry>>()
-        for (root in s.personalRoots) {
-            val share = root.substringBefore('/').trim()
-            if (share.isEmpty()) continue
-            val base = root.substringAfter('/', "").trim('/')
-            val queue = ArrayDeque<String>()
-            queue.addLast(base)
-            var dirs = 0
-            while (queue.isNotEmpty()) {
-                val dir = queue.removeFirst()
-                val entries = try {
-                    smb.listIn(share, dir)
-                } catch (e: Exception) {
-                    continue
-                }
-                if (++dirs % 10 == 0) _scan.value = ScanState(true, "Kişisel klasörler taranıyor… ${out.size} dosya")
-                for (e in entries) {
-                    val rel = if (dir.isEmpty()) e.name else "$dir/${e.name}"
-                    if (e.isDir) {
-                        if (!NameParser.skipDir(e.name)) queue.addLast(rel)
-                    } else {
-                        val ext = NameParser.ext(e.name)
-                        val ok = (ext in NameParser.PHOTO_EXT && e.size > 2_000) ||
-                            (ext in NameParser.VIDEO_EXT && e.size > 100_000)
-                        if (ok) out += Triple(share, rel, e)
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    private fun buildPersonal(found: List<FoundFile>, s: AppSettings, old: List<PersonalItem>): List<PersonalItem> {
-        val oldById = old.associateBy { it.id }
-        val items = LinkedHashMap<String, PersonalItem>()
-        fun add(n: PersonalItem) {
-            val o = oldById[n.id]
-            items[n.id] = if (o == null) n else n.copy(
-                taken = o.taken, width = o.width, height = o.height, durationMs = o.durationMs,
-                thumbKey = if (o.size == n.size && o.modified == n.modified) o.thumbKey else null,
-            )
-        }
-        // Film klasöründe bulunan telefon/kamera videoları
-        for (f in found) {
-            if (!NameParser.isPersonal(f.name)) continue
-            add(PersonalItem(stableId("p:${s.share}/${f.path}"), s.share, f.path, f.name, f.size, f.created, video = true))
-        }
-        // Kullanıcının seçtiği kişisel klasörler (herhangi bir paylaşımda)
-        for ((share, rel, e) in walkPersonal(s)) {
-            val video = NameParser.ext(e.name) in NameParser.VIDEO_EXT
-            add(PersonalItem(stableId("p:$share/$rel"), share, rel, e.name, e.size, e.modified.takeIf { it > 0 } ?: e.created, video = video))
-        }
-        return items.values.toList()
-    }
-
-    /** Küçük resim üretilirken öğrenilen çekim tarihi, boyut ve süre. */
-    fun updatePersonalMeta(id: String, taken: Long?, width: Int?, height: Int?, durationMs: Long?, thumbKey: String?) {
-        _library.update { lib ->
-            lib.copy(personal = lib.personal.map { p ->
-                if (p.id != id) p else p.copy(
-                    taken = taken ?: p.taken, width = width ?: p.width, height = height ?: p.height,
-                    durationMs = durationMs ?: p.durationMs, thumbKey = thumbKey ?: p.thumbKey,
-                )
-            })
-        }
-        persist()
-    }
-
-    fun nasThumbDir(): String = nasDir() + "/thumbs"
 
     // ---------- Metadata ----------
 
@@ -925,6 +850,45 @@ class LibraryRepository(
         (discoverCache["s:$imdb"] as? Show) ?: enrichShow(
             Show(id = "d:$imdb", key = "d:$imdb", parsedTitle = imdb, imdbId = imdb),
         ).also { discoverCache["s:$imdb"] = it }
+    }
+
+    /** Listeden tıklanan kaydın ad/afiş bilgisi: ayrıntı sayfası bunu beklemeden hemen gösterir. */
+    val hits = java.util.concurrent.ConcurrentHashMap<String, MetaHit>()
+
+    /**
+     * Hızlı ilk yükleme: yalnızca tek bir Cinemeta isteği (afiş, özet, tür, oyuncu adları).
+     * Puanlar, Türkçe özet ve oyuncu fotoğrafları ardından [discoverMovie]/[discoverShow] ile gelir.
+     */
+    suspend fun discoverQuickMovie(imdb: String): Movie? = withContext(Dispatchers.IO) {
+        (discoverCache["m:$imdb"] as? Movie)?.let { return@withContext it }
+        val d = runCatching { meta.meta("movie", imdb) }.getOrNull() ?: return@withContext null
+        Movie(
+            id = "d:$imdb", path = "", fileName = "", parsedTitle = d.s("name") ?: imdb, imdbId = imdb,
+            title = d.s("name"), originalTitle = d.s("name"),
+            year = d.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d.s("year")?.take(4)?.toIntOrNull(),
+            overview = d.s("description"), poster = d.s("poster") ?: MetaClient.posterFallback(imdb),
+            backdrop = d.s("background") ?: MetaClient.backdropFallback(imdb), logo = d.s("logo"),
+            director = peopleOf(d, "directors", "Directors", "director").firstOrNull(),
+            rating = d.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
+            runtime = MetaClient.runtimeMinutes(d.s("runtime")),
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
+            cast = castOf(d), trailer = trailerOf(d),
+        )
+    }
+
+    suspend fun discoverQuickShow(imdb: String): Show? = withContext(Dispatchers.IO) {
+        (discoverCache["s:$imdb"] as? Show)?.let { return@withContext it }
+        val d = runCatching { meta.meta("series", imdb) }.getOrNull() ?: return@withContext null
+        Show(
+            id = "d:$imdb", key = "d:$imdb", parsedTitle = d.s("name") ?: imdb, imdbId = imdb,
+            title = d.s("name"), originalTitle = d.s("name"),
+            year = d.s("releaseInfo")?.take(4)?.toIntOrNull() ?: d.s("year")?.take(4)?.toIntOrNull(),
+            overview = d.s("description"), poster = d.s("poster") ?: MetaClient.posterFallback(imdb),
+            backdrop = d.s("background") ?: MetaClient.backdropFallback(imdb), logo = d.s("logo"),
+            rating = d.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
+            genres = (strList(d, "genres").ifEmpty { strList(d, "genre") }).map { MetaClient.trGenre(it) },
+            cast = castOf(d), trailer = trailerOf(d), status = d.s("status"),
+        )
     }
 
     suspend fun catalog(type: String, id: String, genre: String? = null): List<MetaHit> = withContext(Dispatchers.IO) {

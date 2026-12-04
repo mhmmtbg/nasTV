@@ -7,11 +7,9 @@ import com.mhmmtbg.nastv.data.Progress
 import com.mhmmtbg.nastv.library.Ratings
 import com.mhmmtbg.nastv.library.Similarity
 import com.mhmmtbg.nastv.library.SyncMerge
-import com.mhmmtbg.nastv.media.BlockCache
 import com.mhmmtbg.nastv.net.MetaClient
 import com.mhmmtbg.nastv.player.DisplayMatch
 import com.mhmmtbg.nastv.player.DisplayMatch.ModeSpec
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -106,27 +104,6 @@ class SmallLogicTest {
     @Test fun nameNormalization() {
         assertEquals(MetaClient.normName("Rebecca Ferguson"), MetaClient.normName("rebecca  ferguson"))
         assertEquals(MetaClient.normName("Penélope Cruz"), MetaClient.normName("Penelope Cruz"))
-    }
-
-    @Test fun blockCacheReadsCorrectlyWithFewFetches() {
-        val data = ByteArray(1_000_000) { (it % 251).toByte() }
-        val cache = BlockCache(data.size.toLong(), 64 * 1024, 4) { pos, buf, n ->
-            System.arraycopy(data, pos.toInt(), buf, 0, n); n
-        }
-        val out = ByteArray(5000)
-        for (i in 0 until 50) {
-            val pos = 100_000L + i * 1000
-            assertEquals(1000, cache.read(pos, out, 0, 1000))
-            assertArrayEquals(data.copyOfRange(pos.toInt(), pos.toInt() + 1000), out.copyOf(1000))
-        }
-        // 50 küçük okuma yalnızca 1-2 ağ okuması yapmalı
-        org.junit.Assert.assertTrue("fetches=${cache.fetches}", cache.fetches <= 2)
-        // blok sınırını aşan okuma
-        assertEquals(5000, cache.read(65_000, out, 0, 5000))
-        assertArrayEquals(data.copyOfRange(65_000, 70_000), out)
-        // dosya sonu
-        assertEquals(10, cache.read(999_990, out, 0, 5000))
-        assertEquals(-1, cache.read(1_000_000, out, 0, 10))
     }
 }
 

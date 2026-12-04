@@ -78,30 +78,44 @@ data class DItem(
 sealed class DState {
     object Loading : DState()
     object Failed : DState()
-    data class Ready(val item: DItem) : DState()
+    /** [complete] = puanlar, Türkçe özet ve oyuncu fotoğrafları da geldi */
+    data class Ready(val item: DItem, val complete: Boolean) : DState()
 }
 
-suspend fun loadDItem(isShow: Boolean, imdb: String): DItem {
-    val repo = Services.repo
-    return if (isShow) {
-        val s = repo.discoverShow(imdb)
-        DItem(
-            imdb, true, s.displayTitle, s.originalTitle, s.displayYear, null, s.genres, s.overview, s.poster, s.backdrop,
-            s.logo, s.rating, s.ratings, s.cast, null, s.trailer, s.status,
-        )
-    } else {
-        val m = repo.discoverMovie(imdb)
-        DItem(
-            imdb, false, m.displayTitle, m.originalTitle, m.displayYear, m.runtime, m.genres, m.overview, m.poster, m.backdrop,
-            m.logo, m.rating, m.ratings, m.cast, m.director, m.trailer, null,
-        )
-    }
-}
+private fun com.mhmmtbg.nastv.data.Show.toD(imdb: String) = DItem(
+    imdb, true, displayTitle, originalTitle, displayYear, null, genres, overview, poster, backdrop,
+    logo, rating, ratings, cast, null, trailer, status,
+)
 
+private fun com.mhmmtbg.nastv.data.Movie.toD(imdb: String) = DItem(
+    imdb, false, displayTitle, originalTitle, displayYear, runtime, genres, overview, poster, backdrop,
+    logo, rating, ratings, cast, director, trailer, null,
+)
+
+private fun MetaHit.toD() = DItem(
+    imdbId, type == "series", title, null, year, null, emptyList(), null, poster, null,
+    null, null, emptyMap(), emptyList(), null, null, null,
+)
+
+/**
+ * Üç aşamada yüklenir, ekran hiç boş kalmaz: tıklanan kaydın adı/afişi hemen, Cinemeta bilgileri ~1 sn içinde,
+ * puanlar/Türkçe özet/oyuncu fotoğrafları ardından.
+ */
 @Composable
 fun rememberDItem(isShow: Boolean, imdb: String): DState {
-    val st by produceState<DState>(DState.Loading, imdb, isShow) {
-        value = runCatching { loadDItem(isShow, imdb) }.map { DState.Ready(it) }.getOrElse { DState.Failed }
+    val repo = Services.repo
+    val st by produceState<DState>(
+        repo.hits[imdb]?.let { DState.Ready(it.toD(), false) } ?: DState.Loading, imdb, isShow,
+    ) {
+        val quick = runCatching { if (isShow) repo.discoverQuickShow(imdb)?.toD(imdb) else repo.discoverQuickMovie(imdb)?.toD(imdb) }.getOrNull()
+        if (quick != null) value = DState.Ready(quick, false)
+        val full = runCatching { if (isShow) repo.discoverShow(imdb).toD(imdb) else repo.discoverMovie(imdb).toD(imdb) }.getOrNull()
+        value = when {
+            full != null -> DState.Ready(full, true)
+            quick != null -> DState.Ready(quick, true)
+            value is DState.Ready -> DState.Ready((value as DState.Ready).item, true)
+            else -> DState.Failed
+        }
     }
     return st
 }
@@ -109,8 +123,11 @@ fun rememberDItem(isShow: Boolean, imdb: String): DState {
 /** null = yükleniyor */
 @Composable
 fun rememberOffers(item: DItem?): List<WatchOffer>? {
-    val st by produceState<List<WatchOffer>?>(null, item?.imdb) {
+    // Ad netleşince (Cinemeta'dan) bir kez sorgulanır
+    val key = item?.let { it.imdb + "|" + (it.original ?: it.title) }
+    val st by produceState<List<WatchOffer>?>(null, key) {
         val i = item ?: return@produceState
+        if (i.title.startsWith("tt")) return@produceState
         value = Services.repo.whereToWatch(i.imdb, i.original ?: i.title, i.year, i.isShow)
     }
     return st
@@ -132,10 +149,10 @@ fun openTrailer(context: Context, id: String) {
 }
 
 fun discoverRoute(h: MetaHit): String =
-    Services.repo.localRouteFor(h.imdbId) ?: (if (h.type == "series") "dshow/${h.imdbId}" else "dmovie/${h.imdbId}")
+    Services.repo.also { it.hits[h.imdbId] = h }.localRouteFor(h.imdbId) ?: (if (h.type == "series") "dshow/${h.imdbId}" else "dmovie/${h.imdbId}")
 
 fun discoverRoute(e: WatchEntry): String =
-    Services.repo.localRouteFor(e.imdb) ?: (if (e.type == "series") "dshow/${e.imdb}" else "dmovie/${e.imdb}")
+    Services.repo.also { it.hits[e.imdb] = MetaHit(e.imdb, e.title, e.year, e.poster, e.type) }.localRouteFor(e.imdb) ?: (if (e.type == "series") "dshow/${e.imdb}" else "dmovie/${e.imdb}")
 
 /** Film ve dizi araması (internetteki tüm kayıtlar), yazmayı bitirince başlar. */
 @Composable

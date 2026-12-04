@@ -109,7 +109,6 @@ private val TABS = listOf(
     Triple("movies", "Filmler", Ico.Film),
     Triple("shows", "Diziler", Ico.Tv),
     Triple("discover", "Keşfet", Ico.Sparkle),
-    Triple("personal", "Kişisel", Ico.Photo),
     Triple("search", "Ara", Ico.Search),
     Triple("settings", "Ayarlar", Ico.Gear),
 )
@@ -131,7 +130,7 @@ fun TvRoot() {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route?.substringBefore('?')
-    val showBar = TABS.any { it.first == route } || route == "personalFolders" || route == "folders" || route == "hidden"
+    val showBar = TABS.any { it.first == route } || route == "folders" || route == "hidden"
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
         Box(Modifier.fillMaxSize().padding(start = if (showBar) RailWidth else 0.dp)) {
@@ -149,11 +148,6 @@ fun TvRoot() {
                 composable("discover") { TvDiscover(nav) }
                 composable("dmovie/{imdb}") { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = false) }
                 composable("dshow/{imdb}") { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = true) }
-                composable("personal") { com.mhmmtbg.nastv.ui.PersonalScreen(nav) }
-                composable("personalFolders") { TvNarrow { com.mhmmtbg.nastv.ui.PersonalFoldersScreen(nav) } }
-                composable("viewer/{kind}/{id}") {
-                    com.mhmmtbg.nastv.ui.MediaViewer(nav, it.arguments?.getString("kind") ?: "p", it.arguments?.getString("id") ?: "")
-                }
                 composable("settings") { TvNarrow { SettingsScreen(nav) } }
                 composable("setup") { TvNarrow { SetupScreen(nav) } }
                 composable("folders") { TvNarrow { FoldersScreen(nav) } }

@@ -1,5 +1,8 @@
 package com.mhmmtbg.nastv.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,16 +104,10 @@ fun SettingsScreen(nav: NavHostController) {
             }
             RowDivider(52.dp)
             ListRow(
-                "Klasörler", icon = Ico.Folder,
-                value = if (s.excludedDirs.isEmpty()) "Hepsi" else "${s.excludedDirs.size} hariç",
+                "Taranacak klasörler", icon = Ico.Folder,
+                value = if (s.excludedDirs.isEmpty()) "Hepsi" else "${s.excludedDirs.size} kapalı",
                 chevron = true,
             ) { nav.navigate("folders") }
-            RowDivider(52.dp)
-            ListRow(
-                "Kişisel klasörler", icon = Ico.Photo,
-                value = if (s.personalRoots.isEmpty()) "Yok" else s.personalRoots.size.toString(),
-                chevron = true,
-            ) { nav.navigate("personalFolders") }
             RowDivider(52.dp)
             ListRow(
                 "Kişisel videoları gizle", icon = Ico.Person,
@@ -186,45 +183,83 @@ fun FoldersScreen(nav: NavHostController) {
     val p = pal
     val store = Services.settings
     val s by store.flow.collectAsState()
-    val lib by Services.repo.library.collectAsState()
-    val tree = remember(lib, s.basePath) { Services.repo.folderTree(lib, s) }
+    val scan by Services.repo.scanState.collectAsState()
     val base = s.basePath.trim('/')
+    var dir by rememberSaveable { mutableStateOf(base) }
+    var changed by remember { mutableStateOf(false) }
+    // NAS'taki gerçek klasörler (kapatılanlar da listede kalır, yeniden açılabilir)
+    val listing by androidx.compose.runtime.produceState<List<String>?>(null, dir) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                Services.smb.list(dir).filter { it.isDir && !com.mhmmtbg.nastv.library.NameParser.skipDir(it.name) }
+                    .map { if (dir.isEmpty()) it.name else "$dir/${it.name}" }.sortedBy { it.lowercase() }
+            }.getOrDefault(emptyList())
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(p.bg)) {
-        SubHeader("Klasörler") { nav.popBackStack() }
+        SubHeader("Taranacak klasörler") { if (dir != base) dir = dir.substringBeforeLast('/', base).ifEmpty { base } else nav.popBackStack() }
         LazyColumn {
             item {
                 Txt(
-                    "Kapattığın klasörler taranmaz ve kütüphanede görünmez. Kişisel videolarının olduğu klasörü kapatabilirsin.",
+                    "Açık klasörler taranır, kapalılar taranmaz ve kütüphanede görünmez. Alt klasörlere girmek için klasöre dokun.",
                     Type.footnote, p.label2, modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
                 )
             }
             item {
+                val rel = if (base.isEmpty()) dir else dir.removePrefix(base).trim('/')
+                Txt(
+                    "/" + listOf(base, rel).filter { it.isNotEmpty() }.joinToString("/"),
+                    Type.footnote, p.label3, modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                )
+            }
+            item {
                 Group {
-                    if (tree.isEmpty()) ListRow("Önce kütüphaneyi tara", titleColor = p.label2)
-                    tree.forEachIndexed { i, (path, count) ->
-                        if (i > 0) RowDivider(52.dp)
-                        val rel = if (base.isEmpty()) path else path.removePrefix("$base/")
-                        val depth = rel.count { it == '/' }
-                        val parentExcluded = s.excludedDirs.any { path.startsWith("$it/") }
-                        val on = !s.isExcluded(path)
-                        ListRow(
-                            rel.substringAfterLast('/'),
-                            modifier = Modifier.padding(start = (depth * 20).dp),
-                            icon = Ico.Folder, iconTint = if (on) p.accent else p.label3,
-                            subtitle = "$count video" + if (depth > 0) " · " + rel.substringBeforeLast('/') else "",
-                            titleColor = if (on) p.label else p.label3,
-                            trailing = {
-                                if (!parentExcluded) {
-                                    IosSwitch(on) { v ->
+                    val l = listing
+                    when {
+                        l == null -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Spinner(size = 16.dp); Spacer(Modifier.width(10.dp)); Txt("Klasörler okunuyor…", Type.body, p.label2)
+                        }
+                        l.isEmpty() -> ListRow("Alt klasör yok", titleColor = p.label2)
+                        else -> l.forEachIndexed { i, path ->
+                            if (i > 0) RowDivider(52.dp)
+                            val parentOff = s.excludedDirs.any { path.startsWith("$it/") }
+                            val on = !s.isExcluded(path)
+                            ListRow(
+                                path.substringAfterLast('/'),
+                                icon = Ico.Folder, iconTint = if (on) p.accent else p.label3,
+                                titleColor = if (on) p.label else p.label3,
+                                trailing = {
+                                    if (!parentOff) IosSwitch(on) { v ->
+                                        changed = true
                                         store.update { st ->
-                                            st.copy(excludedDirs = if (v) st.excludedDirs - path else (st.excludedDirs + path).distinct())
+                                            st.copy(excludedDirs = if (v) st.excludedDirs.filter { it != path } else (st.excludedDirs + path).distinct())
                                         }
                                     }
-                                }
-                            },
-                        )
+                                },
+                                onClick = { if (on) dir = path },
+                            )
+                        }
                     }
+                }
+            }
+            if (dir == base && (listing?.size ?: 0) > 1) item {
+                Spacer(Modifier.height(12.dp))
+                Group {
+                    ListRow("Hepsini aç", icon = Ico.CircleCheck) {
+                        changed = true
+                        store.update { st -> st.copy(excludedDirs = emptyList()) }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(12.dp))
+                Group(footer = if (changed) "Kapattıkların hemen gizlendi; yeni açtıkların için taramayı başlat." else null) {
+                    ListRow(
+                        if (scan.running) "Taranıyor…" else "Şimdi tara", icon = Ico.Refresh,
+                        titleColor = if (scan.running) p.label3 else p.accent,
+                    ) { if (!scan.running) Services.repo.startScan(false) }
                 }
                 Spacer(Modifier.height(32.dp))
             }

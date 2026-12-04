@@ -3,7 +3,6 @@ package com.mhmmtbg.nastv.library
 import com.mhmmtbg.nastv.data.ItemPrefs
 import com.mhmmtbg.nastv.data.LibraryData
 import com.mhmmtbg.nastv.data.Movie
-import com.mhmmtbg.nastv.data.PersonalItem
 import com.mhmmtbg.nastv.data.Progress
 import com.mhmmtbg.nastv.data.Show
 
@@ -65,17 +64,7 @@ object SyncMerge {
             val extra = other?.episodes?.filter { o -> chosen.episodes.none { it.path == o.path } } ?: emptyList()
             shows[r.key] = chosen.copy(episodes = (merged + extra).sortedWith(compareBy({ it.season }, { it.episode })))
         }
-        val lp = local.personal.associateBy { it.id }
-        val personal = LinkedHashMap<String, PersonalItem>()
-        local.personal.forEach { personal[it.id] = it }
-        remote.personal.forEach { r ->
-            val l = lp[r.id]
-            personal[r.id] = if (l == null) r else l.copy(
-                taken = l.taken ?: r.taken, width = l.width ?: r.width, height = l.height ?: r.height,
-                durationMs = l.durationMs ?: r.durationMs, thumbKey = l.thumbKey ?: r.thumbKey,
-            )
-        }
-        return LibraryData(movies.values.toList(), shows.values.toList(), maxOf(local.lastScan, remote.lastScan), personal.values.toList())
+        return LibraryData(movies.values.toList(), shows.values.toList(), maxOf(local.lastScan, remote.lastScan))
     }
 
 }
