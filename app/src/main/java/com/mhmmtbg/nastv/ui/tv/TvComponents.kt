@@ -397,8 +397,8 @@ fun TvPersonCard(name: String, role: String?, photo: String?) {
 @Composable
 fun TvLogo() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Glyph(Ico.Play, pal.accent, 22.dp)
-        Spacer(Modifier.width(6.dp))
-        Txt("nasTV", Type.title2.copy(fontSize = 24.sp), pal.label)
+        com.mhmmtbg.nastv.ui.LogoMark(28.dp)
+        Spacer(Modifier.width(10.dp))
+        com.mhmmtbg.nastv.ui.Wordmark(24.dp)
     }
 }

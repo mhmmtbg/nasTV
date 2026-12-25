@@ -156,7 +156,7 @@ private fun SideRail(nav: NavHostController, current: String?) {
                 .padding(top = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Glyph(Ico.Play, p.accent, 26.dp)
+            com.mhmmtbg.nastv.ui.LogoMark(36.dp)
             Spacer(Modifier.height(22.dp))
             tabs.forEach { t ->
                 val sel = current == t.route

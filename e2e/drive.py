@@ -96,7 +96,7 @@ def play_phone():
         if not p: time.sleep(5); c(); p = find('Altyazı ve ses')
         time.sleep(6); c(); time.sleep(.7); print('panel', p); p and sh('input', 'tap', str(p[0]), str(p[1])); time.sleep(1.5); shot('tel-21-panel'); key('B', 1); key('B', 1); key('B', 2); shot('tel-22-devam')
 def light():
-    sh('cmd', 'uimode', 'night', 'no'); start(); time.sleep(3); shot('tel-30-acik-home'); tap('Filmler'); shot('tel-31-acik-filmler'); sh('cmd', 'uimode', 'night', 'yes')
+    sh('cmd', 'uimode', 'night', 'no'); start(); time.sleep(3); shot('tel-30-acik-home'); tap('Filmler'); shot('tel-31-acik-filmler'); sh('am', 'start', '-a', 'android.settings.APPLICATION_DETAILS_SETTINGS', '-d', f'package:{PKG}'); time.sleep(3); shot('tel-32-simge'); sh('cmd', 'uimode', 'night', 'yes')
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])
 sh('settings', 'put', 'global', 'heads_up_notifications_enabled', '0'); sh('cmd', 'uimode', 'night', 'yes')
 subprocess.run(['adb', 'logcat', '-c'])

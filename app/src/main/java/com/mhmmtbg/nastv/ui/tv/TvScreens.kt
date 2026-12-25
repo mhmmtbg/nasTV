@@ -226,8 +226,8 @@ private fun TvRail(nav: NavHostController, current: String?) {
             .focusGroup()
             .padding(vertical = 26.dp, horizontal = 12.dp),
     ) {
-        Box(Modifier.padding(start = 12.dp, bottom = 26.dp).height(24.dp)) {
-            if (open) TvLogo() else Glyph(Ico.Play, p.accent, 22.dp)
+        Box(Modifier.padding(start = 9.dp, bottom = 26.dp).height(24.dp), contentAlignment = Alignment.CenterStart) {
+            if (open) TvLogo() else com.mhmmtbg.nastv.ui.LogoMark(28.dp)
         }
         TABS.forEach { (r, label, icon) ->
             var f by remember { mutableStateOf(false) }
@@ -381,6 +381,8 @@ fun TvHome(nav: NavHostController) {
 
     if (!settings.configured) {
         Column(Modifier.fillMaxSize().padding(TvPad), verticalArrangement = Arrangement.Center) {
+            TvLogo()
+            Spacer(Modifier.height(22.dp))
             Txt("Hoş geldin", TvType.hero)
             Spacer(Modifier.height(10.dp))
             Txt(
