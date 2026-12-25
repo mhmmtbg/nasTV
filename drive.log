@@ -1,0 +1,126 @@
+Performing Streamed Install
+Success
+ 
+shot tel-00-ilk
+shot tel-00-tarama
+kutuphane 25 8 afisli 25
+   Kış Uykusu 2014 8.0 {'imdb': '8.0', 'rt': '87', 'mc': '88'} oyuncu 10 foto 6 trOzet True
+   Yıldızlararası 2014 8.7 {'imdb': '8.7', 'mc': '74', 'rt': '73'} oyuncu 20 foto 18 trOzet True
+   Bıçaklar Çekildi 2019 7.9 {'imdb': '7.9', 'mc': '82', 'rt': '97'} oyuncu 11 foto 11 trOzet True
+   Büyük Budapeşte Oteli 2014 8.1 {'imdb': '8.1', 'mc': '88', 'rt': '92'} oyuncu 20 foto 20 trOzet True
+   Aşk 2014 7.9 {'imdb': '7.9', 'rt': '94', 'mc': '91'} oyuncu 20 foto 16 trOzet True
+   Whiplash 2014 8.5 {'imdb': '8.5', 'rt': '94', 'mc': '89'} oyuncu 17 foto 11 trOzet True
+   Matrix 1999 8.7 {'imdb': '8.7', 'mc': '73', 'rt': '83'} oyuncu 19 foto 12 trOzet True
+   Dune: Çöl Gezegeni Bölüm İki 2024 8.4 {'imdb': '8.4', 'mc': '79', 'rt': '92'} oyuncu 15 foto 13 trOzet True
+   Kara Şövalye 2008 9.1 {'imdb': '9.1', 'rt': '94', 'mc': '85'} oyuncu 20 foto 20 trOzet True
+   Ucuz Roman 1994 8.8 {'imdb': '8.8', 'mc': '95', 'rt': '92'} oyuncu 20 foto 20 trOzet True
+   Oppenheimer (film) 2023 8.2 {'imdb': '8.2', 'mc': '90', 'rt': '93'} oyuncu 20 foto 19 trOzet True
+   Arrival 2016 7.9 {'imdb': '7.9', 'rt': '94', 'mc': '81'} oyuncu 11 foto 6 trOzet True
+   No Country for Old Men 2007 8.2 {'imdb': '8.2', 'mc': '92', 'rt': '93'} oyuncu 18 foto 11 trOzet False
+   Ruhların Kaçışı 2003 8.6 {'imdb': '8.6', 'rt': '96', 'mc': '96'} oyuncu 3 foto 0 trOzet True
+   Prestij 2006 8.5 {'imdb': '8.5', 'mc': '66', 'rt': '77'} oyuncu 20 foto 16 trOzet True
+   Başlangıç 2010 8.8 {'imdb': '8.8', 'mc': '74', 'rt': '87'} oyuncu 19 foto 12 trOzet True
+   Bıçak Sırtı 2049 2017 8.0 {'imdb': '8.0', 'rt': '88', 'mc': '81'} oyuncu 20 foto 17 trOzet True
+   Mad Max: Fury Road 2015 8.1 {'imdb': '8.1', 'mc': '90', 'rt': '97'} oyuncu 20 foto 14 trOzet True
+   Baba 1972 9.2 {'imdb': '9.2', 'mc': '100', 'rt': '97'} oyuncu 20 foto 20 trOzet True
+   Top Gun: Maverick 2022 8.2 {'imdb': '8.2', 'rt': '96', 'mc': '78'} oyuncu 20 foto 20 trOzet True
+   Parazit 2019 8.5 {'imdb': '8.5', 'mc': '97', 'rt': '99'} oyuncu 12 foto 11 trOzet True
+   Ratatuy 2007 8.1 {'imdb': '8.1', 'rt': '96', 'mc': '96'} oyuncu 3 foto 0 trOzet True
+   Gladyatör 2000 8.5 {'imdb': '8.5', 'rt': '80', 'mc': '67'} oyuncu 20 foto 18 trOzet True
+   Ejderhanı Nasıl Eğitirsin 2010 8.1 {'imdb': '8.1', 'rt': '99', 'mc': '75'} oyuncu 3 foto 0 trOzet True
+   Her Şey Her Yerde Aynı Anda 2022 7.7 {'imdb': '7.7', 'rt': '93', 'mc': '81'} oyuncu 15 foto 11 trOzet True
+shot tv-01-home
+tv ac ['Total frames rendered: 33', 'Janky frames: 31 (93.94%)', '50th percentile: 81ms', '90th percentile: 550ms', '95th percentile: 600ms']
+shot tv-02-home-sag
+shot tv-03-home-asagi
+tv gezinme ['Total frames rendered: 169', 'Janky frames: 128 (75.74%)', '50th percentile: 65ms', '90th percentile: 89ms', '95th percentile: 97ms']
+shot tv-04-menu
+shot tv-05-filmler
+shot tv-06-filmler-alt
+shot tv-07-film
+shot tv-08-film-oyuncu
+shot tv-09-film-alt
+shot tv-10-geri-odak
+shot tv-11-diziler
+shot tv-12-dizi
+shot tv-13-dizi-bolum
+shot tv-14-oynatici
+shot tv-15-sarma
+shot tv-16-dugme
+shot tv-17-panel
+shot tv-17b-ayar
+shot tv-17c-diziye-donus
+shot tv-17d-devam
+shot tv-18-kesfet
+shot tv-19-kesfet-film
+shot tv-20-kesfet-nerede
+shot tv-20b-kesfet-donus
+shot tv-21-ayarlar
+shot tv-23-home-devam
+shot tv-24-film-altyazi
+shot tv-25-zamanlama
+shot tv-26-home-once
+shot tv-27-home-donus
+shot tel-01-home
+shot tel-02-home-alt
+shot tel-03-home-son
+shot tel-04-filmler
+tel filmler ['Total frames rendered: 107', 'Janky frames: 64 (59.81%)', '50th percentile: 48ms', '90th percentile: 89ms', '95th percentile: 150ms']
+shot tel-05-film
+shot tel-06-film-alt
+shot tel-07-film-son
+!! bulunamadi: Silo
+shot tel-08-dizi
+shot tel-09-dizi-bolum
+shot tel-10-kesfet
+shot tel-11-ayarlar
+shot tel-12-kesfet-film
+shot tel-13-kesfet-film-alt
+shot tel-20-oynatici
+panel (1564, 87)
+shot tel-21-panel
+shot tel-22-devam
+shot tel-30-acik-home
+shot tel-31-acik-filmler
+shot tel-32-simge
+shot tablet-01-home
+shot tablet-02-home-alt
+shot tablet-03-home-son
+shot tablet-04-filmler
+tablet filmler ['Total frames rendered: 91', 'Janky frames: 69 (75.82%)', '50th percentile: 61ms', '90th percentile: 150ms', '95th percentile: 300ms']
+shot tablet-05-film
+shot tablet-06-film-alt
+shot tablet-07-film-son
+shot tablet-08-dizi
+shot tablet-09-dizi-bolum
+shot tablet-10-kesfet
+shot tablet-11-ayarlar
+shot tablet-12-kesfet-film
+shot tablet-13-kesfet-film-alt
+Applications Memory Usage (in Kilobytes):
+Uptime: 638336 Realtime: 638336
+
+** MEMINFO in pid 12030 [com.mhmmtbg.nastv] **
+                   Pss  Private  Private     Swap      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------   ------
+  Native Heap    83248    83176        0        0    86384   100344    88411     7016
+  Dalvik Heap    11467    11236        0        0    20148    18576     9288     9288
+ Dalvik Other     3963     3056        0        0     7464                           
+        Stack     3152     3152        0        0     3160                           
+       Ashmem       16        0        0        0      528                           
+    Other dev       12        0       12        0      292                           
+     .so mmap     2344      280       60        0    39804                           
+    .jar mmap     1198        0       64        0    28244                           
+    .apk mmap      177        0        0        0     1684                           
+    .ttf mmap      861        0      356        0     1864                           
+    .dex mmap     8721        4     8708        0     9240                           
+    .oat mmap      548        0        4        0    13800                           
+    .art mmap     1338      832        0        0    19724                           
+   Other mmap      185        8       80       20     1684                           
+      Unknown      513      508        0       36      996                           
+        TOTAL   117743   102252     9284       56   235016   118920    97699    16304
+ 
+ App Summary
+                       Pss(KB
+cokme yok

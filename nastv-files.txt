@@ -1,0 +1,2 @@
+-rwxr--r--+ 1 runner runner 182544 Dec 25 22:46 /srv/nas/plex/.nastv/library.json
+-rwxr--r--+ 1 runner runner 197 Dec 25 22:44 /srv/nas/plex/.nastv/progress.json
