@@ -127,9 +127,11 @@ private fun AutoFocus(fr: FocusRequester, key: Any = Unit) {
         delay(120)
         if (memory?.returning == true) {
             // Geri dönüşte önce hatırlanan kart denenir; artık yoksa ilk öğeye düşülür
-            delay(450)
-            memory.pending = null
+            var waited = 0
+            while (!memory.landed && waited < 700) { delay(50); waited += 50 }
             if (memory.landed) return@LaunchedEffect
+            memory.release()
+            delay(50)
         }
         runCatching { fr.requestFocus() }
     }
@@ -138,8 +140,10 @@ private fun AutoFocus(fr: FocusRequester, key: Any = Unit) {
 /** Her TV ekranı: odak hafızası ve rahat kenar paylı kaydırma. */
 @Composable
 private fun TvPage(content: @Composable () -> Unit) {
+    val memory = rememberFocusMemory()
+    ReleaseFocusLock(memory)
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalFocusMemory provides rememberFocusMemory(),
+        LocalFocusMemory provides memory,
         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberMarginScroll(52.dp),
         content = content,
     )
@@ -679,7 +683,7 @@ private fun DetailHeader(
     val memory = LocalFocusMemory.current
     Column(
         Modifier.padding(start = TvPad, end = TvPad, top = 54.dp).fillMaxWidth(0.52f)
-            .onFocusChanged { if (it.hasFocus) { memory?.last = null; scrollTop() } },
+            .onFocusChanged { if (it.hasFocus && memory?.lock == null) { memory?.last = null; scrollTop() } },
     ) {
         TitleArt(title, logo, 88.dp)
         // Logo çoğu zaman özgün dilde; altına Türkçe adı, logo yoksa özgün adı yaz

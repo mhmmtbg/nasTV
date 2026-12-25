@@ -69,7 +69,7 @@ def tv():
     tab(1); shot('tv-05-filmler'); key('D D R R', .5); shot('tv-06-filmler-alt')
     key('OK'); time.sleep(5); shot('tv-07-film'); key('D', .8); time.sleep(1); shot('tv-08-film-oyuncu'); key('D D', .8); time.sleep(1); shot('tv-09-film-alt'); key('B'); time.sleep(2); shot('tv-10-geri-odak')
     tab(2); shot('tv-11-diziler'); key('OK'); time.sleep(5); shot('tv-12-dizi'); key('D D', .8); time.sleep(1); shot('tv-13-dizi-bolum')
-    key('R', .5); key('OK'); time.sleep(9); key('D'); time.sleep(.8); shot('tv-14-oynatici'); key('U', .5); key('R R R', .15); shot('tv-15-sarma'); time.sleep(2.5); key('D', .4); key('R R', .3); shot('tv-16-dugme'); key('OK'); time.sleep(1.5); shot('tv-17-panel'); key('B', .8); key('R R OK', .3); time.sleep(1.2); shot('tv-17b-ayar')
+    key('R', .5); key('OK'); time.sleep(9); key('D'); time.sleep(.8); shot('tv-14-oynatici'); key('U', .5); key('R R R', .15); shot('tv-15-sarma'); time.sleep(2.5); key('D', .4); key('R R', .3); shot('tv-16-dugme'); key('OK'); time.sleep(1.5); shot('tv-17-panel'); key('B', .8); key('R R R OK', .3); time.sleep(1.2); shot('tv-17b-ayar')
     key('B', .6); time.sleep(22); key('B'); time.sleep(3); shot('tv-17c-diziye-donus'); key('OK'); time.sleep(4); shot('tv-17d-devam')
     tab(3); time.sleep(3); shot('tv-18-kesfet'); key('R R', .5); key('OK'); time.sleep(7); shot('tv-19-kesfet-film'); key('D', .8); time.sleep(1); shot('tv-20-kesfet-nerede')
     key('B', 2); time.sleep(1); shot('tv-20b-kesfet-donus')
@@ -84,7 +84,10 @@ def touch(tag, w, h, dpi, land=False):
 def play_phone():
     start(); tap('Filmler'); tap('Yıldızlararası', 4); 
     if tap('Oynat', 9) or tap('Devam et', 9):
-        W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici'); tap('Altyazı ve ses', 1.5); shot('tel-21-panel'); key('B', 1); key('B', 1); key('B', 2); shot('tel-22-devam')
+        W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici'); c = lambda: sh('input', 'tap', str(W//2), str(int(H*.3)))
+        p = find('Altyazı ve ses')
+        if not p: time.sleep(5); c(); p = find('Altyazı ve ses')
+        time.sleep(6); c(); time.sleep(.7); print('panel', p); p and sh('input', 'tap', str(p[0]), str(p[1])); time.sleep(1.5); shot('tel-21-panel'); key('B', 1); key('B', 1); key('B', 2); shot('tel-22-devam')
 def light():
     sh('cmd', 'uimode', 'night', 'no'); start(); time.sleep(3); shot('tel-30-acik-home'); tap('Filmler'); shot('tel-31-acik-filmler'); sh('cmd', 'uimode', 'night', 'yes')
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])

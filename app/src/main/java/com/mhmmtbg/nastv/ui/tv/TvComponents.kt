@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -105,6 +106,31 @@ class FocusMemory(initial: String? = null) {
 
     /** Hatırlanan kart ekranda bulundu mu. */
     var landed = false
+
+    /**
+     * Sayfa geçişi sürerken yalnızca bu kart odak alabilir. Yoksa sistem, kapanan ekranın odağını
+     * ilk karta verir; hem hatırlanan kart hem kaydırma konumu kaybolur.
+     */
+    var lock by mutableStateOf(initial)
+        private set
+    var restoring = initial != null
+        private set
+
+    fun leaveFrom(key: String) { last = key; restoring = false; lock = key }
+    fun release() { restoring = false; pending = null; lock = null }
+}
+
+/** Geçiş bitince (ya da tıklama başka sayfa açmadıysa) odak kilidini bırakır. */
+@Composable
+fun ReleaseFocusLock(m: FocusMemory) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.LaunchedEffect(m.lock) {
+        if (m.lock == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        while (!owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) kotlinx.coroutines.delay(50)
+        kotlinx.coroutines.delay(150)
+        m.release()
+    }
 }
 
 val LocalFocusMemory = androidx.compose.runtime.staticCompositionLocalOf<FocusMemory?> { null }
@@ -124,14 +150,15 @@ private fun Modifier.remembersFocus(key: String): Modifier {
         if (m.pending == key) {
             m.pending = null
             m.landed = true
-            // Kapanan ekran giderken sistem odağı ilk öğeye verebiliyor; geçiş bitene dek bu kartta tut
-            repeat(8) { kotlinx.coroutines.delay(50); if (!focused) runCatching { fr.requestFocus() } }
+            while (m.restoring) { if (!focused) runCatching { fr.requestFocus() }; kotlinx.coroutines.delay(40) }
         }
     }
-    return this.focusRequester(fr).onFocusChanged {
-        focused = it.isFocused
-        if (it.isFocused) m.last = key
-    }
+    return this.focusRequester(fr)
+        .focusProperties { canFocus = m.lock == null || m.lock == key }
+        .onFocusChanged {
+            focused = it.isFocused
+            if (it.isFocused) m.last = key
+        }
 }
 
 /** Ekranın sağına yaslı arka plan görseli; sol ve alt kenarı zemine karışır. */
@@ -192,11 +219,13 @@ fun TvFocusCard(
     val scale by animateFloatAsState(if (f) 1.06f else 1f, androidx.compose.animation.core.tween(120), label = "scale")
     val src = remember { MutableInteractionSource() }
     val accent = pal.accent
+    val memory = LocalFocusMemory.current
+    val fullKey = memoryKey?.let { LocalShelfName.current + "|" + it }
     Box(
-        (if (memoryKey != null) modifier.remembersFocus(LocalShelfName.current + "|" + memoryKey) else modifier)
+        (if (fullKey != null) modifier.remembersFocus(fullKey) else modifier)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .onFocusChange { f = it; onFocusChange(it) }
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .clickable(interactionSource = src, indication = null) { if (fullKey != null) memory?.leaveFrom(fullKey); onClick() }
             .border(if (f) 3.dp else 0.dp, if (f) accent else Color.Transparent, shape),
         content = content,
     )
