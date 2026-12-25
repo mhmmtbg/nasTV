@@ -3,7 +3,7 @@
 set -e
 R=/srv/nas/plex
 sudo mkdir -p $R && sudo chown -R $USER /srv/nas
-sudo apt-get install -y -q samba ffmpeg >/dev/null 2>&1
+sudo apt-get update -q >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q samba smbclient ffmpeg >/tmp/apt.log 2>&1 || { tail -5 /tmp/apt.log; exit 1; }
 ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine=440:r=48000 -t 400 \
   -c:v libx264 -preset ultrafast -crf 34 -pix_fmt yuv420p -g 48 -c:a aac -ac 2 -metadata:s:a:0 language=eng /srv/nas/a.mkv
 ffmpeg -v error -y -f lavfi -i testsrc2=s=3840x1600:r=24000/1001 -f lavfi -i sine=330:r=48000 -t 12 \
