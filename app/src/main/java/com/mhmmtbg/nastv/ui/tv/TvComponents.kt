@@ -99,6 +99,12 @@ fun rememberMarginScroll(margin: Dp): MarginScroll {
 class FocusMemory(initial: String? = null) {
     var last: String? = initial
     var pending: String? = initial
+
+    /** Bu ekrana geri dönüldü mü (öyleyse ilk öğeye değil hatırlanan karta odaklanılır). */
+    val returning = initial != null
+
+    /** Ekranda herhangi bir kart odak aldı mı. */
+    var landed = false
 }
 
 val LocalFocusMemory = androidx.compose.runtime.staticCompositionLocalOf<FocusMemory?> { null }
@@ -115,11 +121,12 @@ private fun Modifier.remembersFocus(key: String): Modifier {
     val fr = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (m.pending == key) {
-            kotlinx.coroutines.delay(60)
-            if (m.pending == key) { runCatching { fr.requestFocus() }; m.pending = null }
+            m.pending = null
+            // Yerleşim bitene dek birkaç kez dene
+            repeat(6) { if (!m.landed) { kotlinx.coroutines.delay(50); runCatching { fr.requestFocus() } } }
         }
     }
-    return this.focusRequester(fr).onFocusChanged { if (it.isFocused) m.last = key }
+    return this.focusRequester(fr).onFocusChanged { if (it.isFocused) { m.last = key; m.landed = true } }
 }
 
 /** Ekranın sağına yaslı arka plan görseli; sol ve alt kenarı zemine karışır. */

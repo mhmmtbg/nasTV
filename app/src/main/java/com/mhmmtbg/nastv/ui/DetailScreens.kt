@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -105,6 +107,15 @@ internal fun DetailHead(
     }
 }
 
+/** Sayfa kaydırılınca yazılar saat ve pil simgelerinin altına karışmasın; en üstteyken görsel tam ekran kalır. */
+@Composable
+internal fun StatusStrip(state: androidx.compose.foundation.lazy.LazyListState) {
+    val show by remember(state) {
+        androidx.compose.runtime.derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 500 }
+    }
+    if (show) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(pal.bg))
+}
+
 /** Birincil düğme + eşit genişlikte ikincil eylemler. */
 @Composable
 internal fun ActionRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
@@ -114,12 +125,13 @@ internal fun ActionRow(content: @Composable androidx.compose.foundation.layout.R
 @Composable
 internal fun TitleBlock(
     title: String, original: String?, year: Int?, runtime: String?, rating: Double?, extra: String?, tags: List<String> = emptyList(),
-    ratings: Map<String, String> = emptyMap(), media: com.mhmmtbg.nastv.data.MediaInfo? = null, subNote: String? = null, showMedia: Boolean = false,
+    ratings: Map<String, String> = emptyMap(), logo: String? = null, media: com.mhmmtbg.nastv.data.MediaInfo? = null, subNote: String? = null, showMedia: Boolean = false,
 ) {
     val p = pal
     Column(Modifier.padding(horizontal = 20.dp)) {
         if (original != null && !original.equals(title, ignoreCase = true)) {
-            Txt(original, Type.subhead, p.label2, maxLines = 1)
+            // Logo özgün dildeyse altına Türkçe adı yaz
+            Txt(if (logo != null && p.dark) title else original, Type.subhead, p.label2, maxLines = 1)
             Spacer(Modifier.height(6.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -155,10 +167,12 @@ internal fun TitleBlock(
 @Composable
 private fun InfoGroup(rows: List<Pair<String, String>>) {
     if (rows.isEmpty()) return
-    Group("Bilgiler") {
-        rows.forEachIndexed { i, (k, v) ->
-            if (i > 0) RowDivider()
-            ListRow(k, subtitle = v)
+    Box(Modifier.widthIn(max = 780.dp)) {
+        Group("Bilgiler") {
+            rows.forEachIndexed { i, (k, v) ->
+                if (i > 0) RowDivider()
+                ListRow(k, subtitle = v)
+            }
         }
     }
 }
@@ -252,8 +266,10 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
         }
     }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().background(p.bg),
+        Modifier.fillMaxSize().background(p.bg), state = listState,
         contentPadding = PaddingValues(
             start = sideGutter(1200.dp), end = sideGutter(1200.dp),
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
@@ -268,7 +284,7 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
             TitleBlock(
                 m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null, m.tags,
                 ratings = m.ratings.ifEmpty { m.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
-                media = m.media, subNote = if (hasTr) "Türkçe (harici)" else null, showMedia = true,
+                logo = m.logo, media = m.media, subNote = if (hasTr) "Türkçe (harici)" else null, showMedia = true,
             )
                 },
             ) {
@@ -324,14 +340,14 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
                     m.director?.let { "Yönetmen" to it },
                     m.writers.takeIf { it.isNotEmpty() }?.let { "Senaryo" to it.joinToString(", ") },
                     m.released?.let { "Vizyon" to formatDate(it) },
-                    m.country?.let { "Ülke" to it },
-                    m.awards?.let { "Ödüller" to it },
+                    m.country?.let { "Ülke" to TrText.country(it) },
+                    m.awards?.let { "Ödüller" to TrText.awards(it) },
                     m.overviewEn?.takeIf { it != m.overview }?.let { "Özet (İngilizce)" to it },
                 ),
             )
         }
         item {
-            Group("Dosya") {
+            Box(Modifier.widthIn(max = 780.dp)) { Group("Dosya") {
                 ListRow("Ad", subtitle = m.fileName)
                 RowDivider()
                 ListRow("Boyut", value = fmtSize(m.size))
@@ -339,9 +355,11 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
                 val subsText = (m.localSubs.map { "Türkçe (indirildi)" } +
                     m.subs.map { "${it.lang.ifBlank { "?" }.uppercase()} (NAS)" }).distinct()
                 ListRow("Harici altyazı", value = if (subsText.isEmpty()) "Yok" else subsText.joinToString(", "))
-            }
+            } }
             Spacer(Modifier.height(16.dp))
         }
+    }
+    StatusStrip(listState)
     }
 
     if (showSubs) {
@@ -391,8 +409,10 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
     }
     val seen = s.episodes.count { progress[it.id]?.watched == true }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().background(p.bg),
+        Modifier.fillMaxSize().background(p.bg), state = listState,
         contentPadding = PaddingValues(
             start = sideGutter(1200.dp), end = sideGutter(1200.dp),
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
@@ -408,7 +428,7 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
                 s.displayTitle, s.originalTitle, s.displayYear, null, s.rating,
                 "${seasons.size} sezon" + if (seen > 0) " · $seen/${s.episodes.size} izlendi" else "",
                 ratings = s.ratings.ifEmpty { s.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
-                media = upNext?.media, tags = upNext?.tags ?: emptyList(), showMedia = upNext != null,
+                logo = s.logo, media = upNext?.media, tags = upNext?.tags ?: emptyList(), showMedia = upNext != null,
             )
                 },
             ) {
@@ -464,12 +484,14 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
             InfoGroup(
                 listOfNotNull(
                     s.writers.takeIf { it.isNotEmpty() }?.let { "Yaratıcı" to it.joinToString(", ") },
-                    s.country?.let { "Ülke" to it },
-                    s.status?.let { "Durum" to it },
+                    s.country?.let { "Ülke" to TrText.country(it) },
+                    s.status?.let { "Durum" to TrText.status(it) },
                 ),
             )
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+    StatusStrip(listState)
     }
 
     subsFor?.let { eid ->

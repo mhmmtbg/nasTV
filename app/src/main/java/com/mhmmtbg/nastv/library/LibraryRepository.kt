@@ -251,7 +251,7 @@ class LibraryRepository(
                         stampFile.writeText(stamp)
                     }
                     mergeProgressAndItems(dir)
-                    _sync.value = _sync.value.copy(lastSync = System.currentTimeMillis(), error = null)
+                    _sync.value = _sync.value.copy(lastSync = System.currentTimeMillis(), onNas = _sync.value.onNas || stamp != null, error = null)
                     pulledOnce = true
                 } catch (e: Exception) {
                     _sync.value = _sync.value.copy(error = "NAS'tan okunamadı: ${SmbManager.friendly(e)}")

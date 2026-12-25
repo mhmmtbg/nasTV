@@ -9,7 +9,7 @@ ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=24 -f lavfi -i sine=440:r=4
 ffmpeg -v error -y -f lavfi -i testsrc2=s=3840x1600:r=24000/1001 -f lavfi -i sine=330:r=48000 -t 12 \
   -c:v libx265 -preset ultrafast -x265-params "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1" \
   -pix_fmt yuv420p10le -c:a eac3 -ac 6 -metadata:s:a:0 language=eng /srv/nas/h.mkv
-truncate -s 30M /srv/nas/a.mkv /srv/nas/h.mkv  # 20 MB altı örnek dosya sayılıyor
+truncate -s '>30M' /srv/nas/a.mkv /srv/nas/h.mkv  # 20 MB altı örnek dosya sayılıyor
 F=$R/Filmler; D=$R/Diziler; mkdir -p $F $D
 while IFS= read -r n; do mkdir -p "$F/${n%% \[*}"; ln "/srv/nas/a.mkv" "$F/${n%% \[*}/$(echo "$n" | tr ' ' '.' | tr -d '()[]').1080p.BluRay.x264.mkv"; done <<'L'
 Inception (2010)

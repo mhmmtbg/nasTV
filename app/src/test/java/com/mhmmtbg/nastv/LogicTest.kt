@@ -178,3 +178,17 @@ class PresentationTest {
         assertEquals(150f, s.calculateScrollDistance(900f, 200f, 1000f))
     }
 }
+
+class TrTextTest {
+    @Test fun awards() {
+        assertEquals("1 Oscar · 45 ödül, 148 adaylık", com.mhmmtbg.nastv.ui.TrText.awards("Won 1 Oscar. 45 wins & 148 nominations total"))
+        assertEquals("4 Oscar · 165 ödül, 139 adaylık", com.mhmmtbg.nastv.ui.TrText.awards("Won 4 Oscars. 165 wins & 139 nominations total"))
+        assertEquals("3 ödül", com.mhmmtbg.nastv.ui.TrText.awards("3 wins"))
+        assertEquals("Başka bir metin", com.mhmmtbg.nastv.ui.TrText.awards("Başka bir metin"))
+    }
+
+    @Test fun countries() {
+        assertEquals("ABD, Fransa", com.mhmmtbg.nastv.ui.TrText.country("United States, France"))
+        assertEquals("Atlantis", com.mhmmtbg.nastv.ui.TrText.country("Atlantis"))
+    }
+}

@@ -125,11 +125,11 @@ private fun AutoFocus(fr: FocusRequester, key: Any = Unit) {
     val memory = LocalFocusMemory.current
     LaunchedEffect(key) {
         delay(120)
-        if (memory?.pending != null) {
+        if (memory?.returning == true) {
             // Geri dönüşte önce hatırlanan kart denenir; artık yoksa ilk öğeye düşülür
-            delay(500)
-            if (memory.pending == null) return@LaunchedEffect
+            delay(450)
             memory.pending = null
+            if (memory.landed) return@LaunchedEffect
         }
         runCatching { fr.requestFocus() }
     }
@@ -333,9 +333,9 @@ private fun HeroInfo(h: Hero, overviewLines: Int = 3) {
         if (h.ratings.isNotEmpty() || h.tags.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RatingsRow(h.ratings, Type.footnote)
+                RatingsRow(if (h.tags.isEmpty()) h.ratings else h.ratings.filterKeys { it == "imdb" || it == "rt" }, Type.footnote)
                 if (h.ratings.isNotEmpty() && h.tags.isNotEmpty()) Spacer(Modifier.width(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { h.tags.take(4).forEach { TvTag(it) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { h.tags.take(3).forEach { TvTag(it) } }
             }
         }
         h.overview?.let {
@@ -682,9 +682,11 @@ private fun DetailHeader(
             .onFocusChanged { if (it.hasFocus) { memory?.last = null; scrollTop() } },
     ) {
         TitleArt(title, logo, 88.dp)
-        if (original != null && !original.equals(title, true)) {
-            Spacer(Modifier.height(4.dp))
-            Txt(original, Type.footnote, p.label3, maxLines = 1)
+        // Logo çoğu zaman özgün dilde; altına Türkçe adı, logo yoksa özgün adı yaz
+        val second = if (logo != null) title else original
+        if (second != null && original != null && !original.equals(title, true)) {
+            Spacer(Modifier.height(6.dp))
+            Txt(second, Type.subhead, p.label2, maxLines = 1)
         }
         Spacer(Modifier.height(12.dp))
         Txt(meta, TvType.meta, p.label2, maxLines = 1)
@@ -774,8 +776,8 @@ fun TvMovieDetail(nav: NavHostController, id: String) {
         val info = listOfNotNull(
             m.writers.takeIf { it.isNotEmpty() }?.let { "Senaryo" to it.joinToString(", ") },
             m.released?.let { "Vizyon" to formatDate(it) },
-            m.country?.let { "Ülke" to it },
-            m.awards?.let { "Ödüller" to it },
+            m.country?.let { "Ülke" to com.mhmmtbg.nastv.ui.TrText.country(it) },
+            m.awards?.let { "Ödüller" to com.mhmmtbg.nastv.ui.TrText.awards(it) },
             m.media?.video?.let { "Görüntü" to it },
             m.media?.audio?.takeIf { it.isNotEmpty() }?.let { "Ses" to it.joinToString("\n") },
             m.media?.subs?.takeIf { it.isNotEmpty() }?.let { "Altyazı" to it.joinToString(", ") },

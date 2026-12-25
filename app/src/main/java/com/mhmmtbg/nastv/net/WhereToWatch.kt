@@ -89,7 +89,7 @@ class WhereToWatch(private val http: OkHttpClient) {
                 o.s("presentationType")?.let { q -> if (q != "_") acc.q += q.replace("_4K", "4K").replace("_", "") }
             }
             return byProvider.map { (n, a) ->
-                WatchOffer(n, a.kinds.sortedBy { ORDER.indexOf(it) }, a.url, a.q.firstOrNull { it == "4K" } ?: a.q.firstOrNull())
+                WatchOffer(n, a.kinds.sortedBy { ORDER.indexOf(it) }, a.url, listOf("4K", "HD").firstOrNull { it in a.q })
             }.sortedBy { ORDER.indexOf(it.kinds.first()) }
         }
     }

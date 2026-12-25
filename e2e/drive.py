@@ -81,7 +81,7 @@ def touch(tag, w, h, dpi, land=False):
     start(); tap('Diziler'); tap('Silo', 4) or tap('Dark', 4); shot(f'{tag}-08-dizi'); swipe(.5); shot(f'{tag}-09-dizi-bolum')
     start(); tap('Keşfet', 6); shot(f'{tag}-10-kesfet'); start(); tap('Ayarlar', 3); shot(f'{tag}-11-ayarlar'); start(); tap('Keşfet', 5); tap('Dune', 6); shot(f'{tag}-12-kesfet-film'); swipe(.5); shot(f'{tag}-13-kesfet-film-alt')
 def play_phone():
-    start(); tap('Filmler'); tap('Başlangıç', 4) or tap('Yıldızlararası', 4); 
+    start(); tap('Filmler'); tap('Yıldızlararası', 4); 
     if tap('Oynat', 9) or tap('Devam et', 9):
         W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici'); tap('Altyazı ve ses', 1.5); shot('tel-21-panel'); key('B', 1); key('B', 1); key('B', 2); shot('tel-22-devam')
 def light():

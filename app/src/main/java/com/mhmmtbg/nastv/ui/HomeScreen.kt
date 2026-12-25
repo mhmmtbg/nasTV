@@ -290,7 +290,7 @@ fun HomeScreen(nav: NavHostController) {
 private fun FeatureCard(f: Feature, onOpen: () -> Unit, onPlay: (String) -> Unit) {
     val wide = LocalWide.current
     Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 1.12f).clip(R16).background(DarkPalette.group).tap(onClick = onOpen)) {
-        FadedImage(f.image, Fade.Bottom, Modifier.fillMaxSize(), into = DarkPalette.bg, alignment = Alignment.Center)
+        FadedImage(f.image, Fade.Bottom, Modifier.fillMaxSize(), into = DarkPalette.group, alignment = Alignment.Center)
         androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides DarkPalette) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp)) {
                 Txt(f.title, Type.title1, maxLines = 2)

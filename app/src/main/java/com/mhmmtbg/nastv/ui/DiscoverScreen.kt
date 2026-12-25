@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -322,8 +323,8 @@ fun DiscoverDetailScreen(nav: NavHostController, imdb: String, isShow: Boolean) 
                         d.backdrop ?: d.poster, d.title, d.logo, { nav.popBackStack() }, d.overview,
                         info = {
                             TitleBlock(
-                                d.title, d.original, d.year, fmtRuntime(d.runtime), d.rating, d.extra?.let { if (d.isShow) it else null },
-                                ratings = d.ratingsOrImdb,
+                                d.title, d.original, d.year, fmtRuntime(d.runtime), d.rating, d.extra?.let { if (d.isShow) TrText.status(it) else null },
+                                ratings = d.ratingsOrImdb, logo = d.logo,
                             )
                         },
                     ) {
@@ -363,7 +364,7 @@ fun WhereToWatchGroup(offers: List<WatchOffer>?, inLibrary: Boolean, onOpen: (Wa
                 if (inLibrary) "Türkiye'deki platformlarda bulunamadı; kütüphanende var." else "Türkiye'deki platformlarda şu an bulunamadı.",
                 Type.footnote, p.label2,
             )
-            else -> Column(Modifier.clip(R12).background(p.group)) {
+            else -> Column(Modifier.widthIn(max = 560.dp).clip(R12).background(p.group)) {
                 offers.forEachIndexed { i, o ->
                     if (i > 0) RowDivider()
                     ListRow(

@@ -438,7 +438,9 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
             override fun onPlayerError(error: PlaybackException) {
                 buffering = false
-                val io = error.errorCode in 2000..2999
+                // Dosyanın sonu eksik: yeniden denemek işe yaramaz
+                val broken = error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+                val io = error.errorCode in 2000..2999 && !broken
                 if (io && !retried) {
                     // NAS uykudan uyanıyor ya da Wi-Fi anlık kesildi: kaldığı yerden bir kez kendiliğinden dene
                     retried = true
@@ -446,7 +448,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     scope.launch { delay(2_000); exo.prepare(); exo.play() }
                     return
                 }
-                playError = if (io) "NAS'taki dosyaya ulaşılamıyor. NAS açık mı, aynı ağda mısın?"
+                playError = if (broken) "Dosya eksik görünüyor; NAS'a kopyalanırken yarım kalmış olabilir."
+                else if (io) "NAS'taki dosyaya ulaşılamıyor. NAS açık mı, aynı ağda mısın?"
                 else "Bu dosya oynatılamadı (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')})."
             }
         }
@@ -657,7 +660,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             }
         }
 
-        if (buffering && hud == null && playable != null) {
+        if (buffering && hud == null && playable != null && playError == null) {
             Box(Modifier.align(Alignment.Center)) { Spinner(size = 36.dp) }
         }
 
