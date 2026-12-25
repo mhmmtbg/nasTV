@@ -30,6 +30,12 @@ def tap(txt, wait=2.0):
     p = find(txt)
     if not p: print('!! bulunamadi:', txt, flush=True); return False
     sh('input', 'tap', str(p[0]), str(p[1])); time.sleep(wait); return True
+def film():
+    """Filmler ızgarasında filmi görünene dek kaydırıp aç."""
+    for _ in range(5):
+        if find('Yıldızlararası'): return tap('Yıldızlararası', 5)
+        swipe(.4)
+    print('!! film yok'); return False
 def swipe(dy, n=1):
     w, h = SIZE
     for _ in range(n): sh('input', 'swipe', str(w//2), str(int(h*.7)), str(w//2), str(int(h*(.7-dy))), '350'); time.sleep(.5)
@@ -75,14 +81,15 @@ def tv():
     key('B', 2); time.sleep(1); shot('tv-20b-kesfet-donus')
     tab(5); shot('tv-21-ayarlar'); tab(0); shot('tv-23-home-devam')
     tab(1); key('D D OK', .5); time.sleep(3); key('OK'); time.sleep(8); key('D'); time.sleep(.6); shot('tv-24-film-altyazi'); key('R R R OK', .3) ; time.sleep(1.2); shot('tv-25-zamanlama')
+    start(); time.sleep(3); key('D D R R', .6); time.sleep(1); shot('tv-26-home-once'); key('OK'); time.sleep(5); key('B'); time.sleep(2.5); shot('tv-27-home-donus')
 def touch(tag, w, h, dpi, land=False):
     display(w, h, dpi); prefs(''); start(); time.sleep(4); shot(f'{tag}-01-home'); swipe(.55); time.sleep(1); shot(f'{tag}-02-home-alt'); swipe(.55, 2); shot(f'{tag}-03-home-son')
     tap('Filmler'); time.sleep(2); shot(f'{tag}-04-filmler'); swipe(.5, 1); gfx(tag+' filmler')
-    start(); tap('Filmler'); tap('Yıldızlararası', 5); shot(f'{tag}-05-film'); swipe(.55); shot(f'{tag}-06-film-alt'); swipe(.6, 2); shot(f'{tag}-07-film-son')
+    start(); tap('Filmler'); film(); shot(f'{tag}-05-film'); swipe(.55); shot(f'{tag}-06-film-alt'); swipe(.6, 2); shot(f'{tag}-07-film-son')
     start(); tap('Diziler'); tap('Silo', 4) or tap('Dark', 4); shot(f'{tag}-08-dizi'); swipe(.5); shot(f'{tag}-09-dizi-bolum')
     start(); tap('Keşfet', 6); shot(f'{tag}-10-kesfet'); start(); tap('Ayarlar', 3); shot(f'{tag}-11-ayarlar'); start(); tap('Keşfet', 5); tap('Dune', 6); shot(f'{tag}-12-kesfet-film'); swipe(.5); shot(f'{tag}-13-kesfet-film-alt')
 def play_phone():
-    start(); tap('Filmler'); tap('Yıldızlararası', 4); 
+    start(); tap('Filmler'); film()
     if tap('Oynat', 9) or tap('Devam et', 9):
         W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici'); c = lambda: sh('input', 'tap', str(W//2), str(int(H*.3)))
         p = find('Altyazı ve ses')

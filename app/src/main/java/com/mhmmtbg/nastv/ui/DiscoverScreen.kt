@@ -191,9 +191,13 @@ private val DISCOVER_ROWS = listOf(
 )
 
 @Composable
-fun rememberCatalog(type: String, catalog: String): List<MetaHit> {
-    val st by produceState(emptyList<MetaHit>(), type, catalog) {
-        value = runCatching { Services.repo.catalog(type, catalog) }.getOrDefault(emptyList())
+fun rememberCatalog(type: String, catalog: String): List<MetaHit> = rememberCatalogOrNull(type, catalog) ?: emptyList()
+
+/** Yüklenene dek null; bellekte varsa ilk karede hazır. */
+@Composable
+fun rememberCatalogOrNull(type: String, catalog: String): List<MetaHit>? {
+    val st by produceState(Services.repo.cachedCatalog(type, catalog), type, catalog) {
+        if (value == null) value = runCatching { Services.repo.catalog(type, catalog) }.getOrDefault(emptyList())
     }
     return st
 }

@@ -24,7 +24,7 @@ import com.mhmmtbg.nastv.ui.openOffer
 import com.mhmmtbg.nastv.ui.DState
 import com.mhmmtbg.nastv.ui.rememberOffers
 import com.mhmmtbg.nastv.ui.rememberDItem
-import com.mhmmtbg.nastv.ui.rememberCatalog
+import com.mhmmtbg.nastv.ui.rememberCatalogOrNull
 import com.mhmmtbg.nastv.ui.discoverRoute
 import com.mhmmtbg.nastv.ui.rememberOnlineSearch
 import com.mhmmtbg.nastv.ui.RatingsRow
@@ -950,7 +950,9 @@ fun TvDiscover(nav: NavHostController) {
         Triple("Öne çıkan filmler", "movie", "imdbRating"),
         Triple("Öne çıkan diziler", "series", "imdbRating"),
     )
-    val catalogs = rows.map { (_, t, c) -> rememberCatalog(t, c) }
+    // Raflar sırayla açılır: üste sonradan raf eklenirse liste aşağı kaymış görünürdü
+    val loadedRows = rows.map { (_, t, c) -> rememberCatalogOrNull(t, c) }
+    val catalogs = loadedRows.takeWhile { it != null }.map { it.orEmpty() }
 
     fun heroOf(imdb: String, title: String, year: Int?, local: Boolean, kind: String) =
         Hero(title, null, listOfNotNull(kind, year?.toString(), if (local) "Kütüphanende" else null).joinToString("  ·  "), null, com.mhmmtbg.nastv.net.MetaClient.backdropFallback(imdb), emptyList())
@@ -989,7 +991,7 @@ fun TvDiscover(nav: NavHostController) {
                         }
                     }
                     rows.forEachIndexed { idx, (title, type, _) ->
-                        val list = catalogs[idx]
+                        val list = catalogs.getOrNull(idx).orEmpty()
                         if (list.isNotEmpty()) {
                             val m0 = firstMod()
                             item(key = title) {
@@ -1006,7 +1008,7 @@ fun TvDiscover(nav: NavHostController) {
                             }
                         }
                     }
-                    item(key = "credit") {
+                    if (catalogs.size == rows.size) item(key = "credit") {
                         Txt(
                             "Afiş ve bilgiler Cinemeta, IMDb ve Wikidata'dan; nerede izlenebildiği JustWatch'tan.",
                             Type.caption, p.label3, modifier = Modifier.padding(horizontal = TvPad, vertical = 10.dp),

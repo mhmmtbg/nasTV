@@ -962,6 +962,10 @@ class LibraryRepository(
         )
     }
 
+    /** Bellekteki katalog; Keşfet'e dönüşte raflar beklemeden, aynı yerinde çizilsin. */
+    @Suppress("UNCHECKED_CAST")
+    fun cachedCatalog(type: String, id: String): List<MetaHit>? = discoverCache["c:$type:$id:null"] as? List<MetaHit>
+
     suspend fun catalog(type: String, id: String, genre: String? = null): List<MetaHit> = withContext(Dispatchers.IO) {
         val key = "c:$type:$id:$genre"
         @Suppress("UNCHECKED_CAST")
