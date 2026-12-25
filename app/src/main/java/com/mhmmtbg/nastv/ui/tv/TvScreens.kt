@@ -585,10 +585,6 @@ fun TvLibrary(nav: NavHostController, movies: Boolean, initialGenre: String?) {
     AutoFocus(first, list.isNotEmpty())
 }
 
-@Composable (Int) -> Unit) {
-    items(count) { i -> content(i) }
-}
-
 @Composable
 fun TvSearch(nav: NavHostController) {
     val lib by Services.repo.shown.collectAsState()
