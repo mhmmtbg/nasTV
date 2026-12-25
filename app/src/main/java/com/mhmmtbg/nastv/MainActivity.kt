@@ -56,7 +56,8 @@ import com.mhmmtbg.nastv.ui.tap
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val tv = isTv()
+        // Elle zorlama ("tv"): kendini TV olarak tanıtmayan kutular ve otomatik ekran denemeleri için
+        val tv = isTv() || Services.settings.forcedUi == "tv"
         val vr = !tv && isVr()
         setContent {
             val cfg = androidx.compose.ui.platform.LocalConfiguration.current

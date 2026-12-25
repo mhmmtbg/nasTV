@@ -52,6 +52,8 @@ class SettingsStore(context: Context) {
     val flow: StateFlow<AppSettings> = _flow
     val current: AppSettings get() = _flow.value
 
+    val forcedUi: String get() = prefs.getString("uiMode", "") ?: ""
+
     /** Paylaşılan tercih değişince çağrılır (NAS'a yazmak için). */
     var onSharedChanged: ((SharedPrefs) -> Unit)? = null
 
