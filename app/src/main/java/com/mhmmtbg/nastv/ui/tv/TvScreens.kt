@@ -139,14 +139,16 @@ private fun AutoFocus(fr: FocusRequester, key: Any = Unit) {
 
 /** Her TV ekranı: odak hafızası ve rahat kenar paylı kaydırma. */
 @Composable
-private fun TvPage(content: @Composable () -> Unit) {
+private fun TvPage(rail: Boolean = false, content: @Composable () -> Unit) {
     val memory = rememberFocusMemory()
     ReleaseFocusLock(memory)
     androidx.compose.runtime.CompositionLocalProvider(
         LocalFocusMemory provides memory,
         androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberMarginScroll(52.dp),
-        content = content,
-    )
+    ) {
+        // Menü boşluğu sayfaya ait: geçiş sırasında eski sayfanın genişliği (ve sütun sayısı) değişmez
+        Box(Modifier.fillMaxSize().padding(start = if (rail) RailWidth else 0.dp)) { content() }
+    }
 }
 
 @Composable
@@ -158,28 +160,28 @@ fun TvRoot() {
     val showBar = TABS.any { it.first == route } || route == "folders" || route == "hidden"
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
-        Box(Modifier.fillMaxSize().padding(start = if (showBar) RailWidth else 0.dp)) {
+        Box(Modifier.fillMaxSize()) {
             NavHost(
                 nav, startDestination = "home",
                 // Kısa, sade geçiş; kaydırma/ölçekleme animasyonu yok
                 enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)) },
                 exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) },
             ) {
-                composable("home") { TvPage { TvHome(nav) } }
+                composable("home") { TvPage(rail = true) { TvHome(nav) } }
                 composable(
                     "movies?genre={genre}",
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                ) { TvPage { TvLibrary(nav, movies = true, initialGenre = it.arguments?.getString("genre")) } }
+                ) { TvPage(rail = true) { TvLibrary(nav, movies = true, initialGenre = it.arguments?.getString("genre")) } }
                 composable(
                     "shows?genre={genre}",
                     arguments = listOf(navArgument("genre") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                ) { TvPage { TvLibrary(nav, movies = false, initialGenre = it.arguments?.getString("genre")) } }
-                composable("search") { TvPage { TvSearch(nav) } }
-                composable("discover") { TvPage { TvDiscover(nav) } }
+                ) { TvPage(rail = true) { TvLibrary(nav, movies = false, initialGenre = it.arguments?.getString("genre")) } }
+                composable("search") { TvPage(rail = true) { TvSearch(nav) } }
+                composable("discover") { TvPage(rail = true) { TvDiscover(nav) } }
                 composable("dmovie/{imdb}") { TvPage { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = false) } }
                 composable("dshow/{imdb}") { TvPage { TvDiscoverDetail(nav, it.arguments?.getString("imdb") ?: "", isShow = true) } }
                 composable("settings") { TvNarrow { SettingsScreen(nav) } }
-                composable("setup") { TvNarrow { SetupScreen(nav) } }
+                composable("setup") { TvNarrow(rail = false) { SetupScreen(nav) } }
                 composable("folders") { TvNarrow { FoldersScreen(nav) } }
                 composable("hidden") { TvNarrow { HiddenScreen(nav) } }
                 composable("movie/{id}") { TvPage { TvMovieDetail(nav, it.arguments?.getString("id") ?: "") } }
@@ -195,9 +197,9 @@ fun TvRoot() {
 
 /** Telefon için yazılmış liste ekranlarını TV'de okunaklı genişlikte ortalar. */
 @Composable
-private fun TvNarrow(content: @Composable () -> Unit) {
+private fun TvNarrow(rail: Boolean = true, content: @Composable () -> Unit) {
     val fr = remember { FocusRequester() }
-    TvPage {
+    TvPage(rail) {
         Box(Modifier.fillMaxSize().background(pal.bg), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.fillMaxWidth(0.64f).focusRequester(fr).focusGroup()) { content() }
         }
