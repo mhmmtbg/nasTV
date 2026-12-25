@@ -185,8 +185,8 @@ private data class Row3(val title: String, val type: String, val catalog: String
 private val DISCOVER_ROWS = listOf(
     Row3("Popüler filmler", "movie", "top"),
     Row3("Popüler diziler", "series", "top"),
-    Row3("En yüksek puanlı filmler", "movie", "imdbRating"),
-    Row3("En yüksek puanlı diziler", "series", "imdbRating"),
+    Row3("Öne çıkan filmler", "movie", "imdbRating"),
+    Row3("Öne çıkan diziler", "series", "imdbRating"),
 )
 
 @Composable
@@ -206,12 +206,14 @@ fun DiscoverScreen(nav: NavHostController, initialQuery: String = "") {
     val items by repo.items.collectAsState()
     val lib by repo.shown.collectAsState()
     val watch = remember(items) { repo.watchlistOf(items) }
+    val localIds = remember(lib) { (lib.movies.mapNotNull { it.imdbId } + lib.shows.mapNotNull { it.imdbId }).toHashSet() }
+    val tile = if (LocalWide.current) 138.dp else 114.dp
     var q by rememberSaveable { mutableStateOf(initialQuery) }
     val (loading, results) = rememberOnlineSearch(q)
 
     if (q.trim().length >= 2) {
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(106.dp),
+            columns = GridCells.Adaptive(if (LocalWide.current) 138.dp else 106.dp),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -224,7 +226,7 @@ fun DiscoverScreen(nav: NavHostController, initialQuery: String = "") {
                 EmptyState("Sonuç yok", "\"${q.trim()}\" için film ya da dizi bulunamadı.", Ico.Search)
             }
             items(results, key = { it.imdbId }) { h ->
-                val local = repo.localRouteFor(h.imdbId, lib) != null
+                val local = h.imdbId in localIds
                 PosterTile(
                     h.title,
                     listOfNotNull(if (h.type == "series") "Dizi" else "Film", h.year?.toString(), if (local) "Kütüphanende" else null).joinToString(" · "),
@@ -244,8 +246,8 @@ fun DiscoverScreen(nav: NavHostController, initialQuery: String = "") {
         if (watch.isNotEmpty()) item {
             Shelf("İzleyeceklerim") {
                 items(watch, key = { it.imdb }) { e ->
-                    val local = repo.localRouteFor(e.imdb, lib) != null
-                    PosterTile(e.title, if (local) "Kütüphanende" else e.year?.toString(), e.poster, null, local, width = 110.dp) {
+                    val local = e.imdb in localIds
+                    PosterTile(e.title, if (local) "Kütüphanende" else e.year?.toString(), e.poster, null, local, width = tile) {
                         nav.navigate(discoverRoute(e))
                     }
                 }
@@ -256,8 +258,8 @@ fun DiscoverScreen(nav: NavHostController, initialQuery: String = "") {
                 val list = rememberCatalog(r.type, r.catalog)
                 if (list.isNotEmpty()) Shelf(r.title) {
                     items(list, key = { it.imdbId }) { h ->
-                        val local = repo.localRouteFor(h.imdbId, lib) != null
-                        PosterTile(h.title, if (local) "Kütüphanende" else h.year?.toString(), h.poster, null, local, width = 110.dp) {
+                        val local = h.imdbId in localIds
+                        PosterTile(h.title, if (local) "Kütüphanende" else h.year?.toString(), h.poster, null, local, width = tile) {
                             nav.navigate(discoverRoute(h))
                         }
                     }
@@ -299,46 +301,48 @@ fun DiscoverDetailScreen(nav: NavHostController, imdb: String, isShow: Boolean) 
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
         contentPadding = PaddingValues(
-            start = sideGutter(), end = sideGutter(),
+            start = sideGutter(1200.dp), end = sideGutter(1200.dp),
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         when (st) {
             DState.Loading -> {
-                item { Hero(null, "") { nav.popBackStack() } }
+                item { Box(Modifier.fillMaxWidth().height(110.dp)) { TopBackButton { nav.popBackStack() } } }
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Spinner() } }
             }
             DState.Failed -> {
-                item { Hero(null, "") { nav.popBackStack() } }
+                item { Box(Modifier.fillMaxWidth().height(110.dp)) { TopBackButton { nav.popBackStack() } } }
                 item { EmptyState("Bilgiler alınamadı", "İnternet bağlantını kontrol edip yeniden dene.", Ico.Info) }
             }
             is DState.Ready -> {
                 val d = st.item
-                item { Hero(d.backdrop ?: d.poster, d.title) { nav.popBackStack() } }
                 item {
-                    TitleBlock(
-                        d.title, d.original, d.year, fmtRuntime(d.runtime), d.rating, d.extra?.let { if (d.isShow) it else null },
-                        ratings = d.ratingsOrImdb,
-                    )
-                }
-                item {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        if (local != null) {
-                            Pill("Kütüphanende · Aç", icon = Ico.Play, modifier = Modifier.fillMaxWidth()) { nav.navigate(local) }
-                            Spacer(Modifier.height(18.dp))
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            ActionTile(if (inList) Ico.CircleCheck else Ico.Plus, if (inList) "Listemde" else "İzleyeceğim", active = inList) {
-                                repo.setWatchlist(d.entry(), !inList)
+                    DetailHead(
+                        d.backdrop ?: d.poster, d.title, d.logo, { nav.popBackStack() }, d.overview,
+                        info = {
+                            TitleBlock(
+                                d.title, d.original, d.year, fmtRuntime(d.runtime), d.rating, d.extra?.let { if (d.isShow) it else null },
+                                ratings = d.ratingsOrImdb,
+                            )
+                        },
+                    ) {
+                        Column(Modifier.padding(horizontal = 20.dp)) {
+                            if (local != null) {
+                                Pill("Kütüphanende · Aç", icon = Ico.Play, modifier = Modifier.fillMaxWidth()) { nav.navigate(local) }
+                                Spacer(Modifier.height(12.dp))
                             }
-                            d.trailer?.let { t -> ActionTile(Ico.Film, "Fragman") { openTrailer(context, t) } }
+                            ActionRow {
+                                ActionTile(if (inList) Ico.CircleCheck else Ico.Plus, if (inList) "Listemde" else "İzleyeceğim", active = inList, modifier = Modifier.weight(1f)) {
+                                    repo.setWatchlist(d.entry(), !inList)
+                                }
+                                d.trailer?.let { t -> ActionTile(Ico.Film, "Fragman", modifier = Modifier.weight(1f)) { openTrailer(context, t) } }
+                            }
                         }
                     }
                 }
                 item { WhereToWatchGroup(offers, local != null) { openOffer(context, it) } }
                 item { GenreChips(d.genres) { } }
-                item { Overview(d.overview) }
                 item { CastShelf(d.cast, d.director) }
             }
         }

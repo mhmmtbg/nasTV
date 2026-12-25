@@ -52,6 +52,7 @@ fun LibraryScreen(nav: NavHostController, movies: Boolean, initialGenre: String?
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var genre by rememberSaveable(initialGenre) { mutableStateOf(initialGenre) }
     var query by rememberSaveable { mutableStateOf("") }
+    val wide = LocalWide.current
 
     val all: List<GridEntry> = remember(lib, progress, movies) {
         if (movies) lib.movies.map { m ->
@@ -91,7 +92,7 @@ fun LibraryScreen(nav: NavHostController, movies: Boolean, initialGenre: String?
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(106.dp),
+        columns = GridCells.Adaptive(if (wide) 138.dp else 106.dp),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -103,9 +104,16 @@ fun LibraryScreen(nav: NavHostController, movies: Boolean, initialGenre: String?
                     LargeTitle(if (movies) "Filmler" else "Diziler", "${all.size} ${if (movies) "film" else "dizi"}")
                 }
                 Spacer(Modifier.height(6.dp))
-                SearchField(query, { query = it }, if (movies) "Filmlerde ara" else "Dizilerde ara")
-                Spacer(Modifier.height(12.dp))
-                Segmented(listOf("Yeni", "A–Z", "Yıl", "Puan"), sort, Modifier.fillMaxWidth()) { sort = it }
+                val hint = if (movies) "Filmlerde ara" else "Dizilerde ara"
+                val sorts = listOf("Yeni", "A–Z", "Yıl", "Puan")
+                if (wide) androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SearchField(query, { query = it }, hint, Modifier.weight(1f))
+                    Segmented(sorts, sort, Modifier.weight(1f)) { sort = it }
+                } else {
+                    SearchField(query, { query = it }, hint)
+                    Spacer(Modifier.height(12.dp))
+                    Segmented(sorts, sort, Modifier.fillMaxWidth()) { sort = it }
+                }
             }
         }
         if (genres.isNotEmpty()) {

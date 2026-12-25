@@ -259,15 +259,13 @@ fun PlayerSettingsPanel(
                 ListRow(
                     "Yenileme hızını filme uydur",
                     subtitle = "Ekranı filmin kare hızına (ör. 23,976 Hz) geçirir. TV kutularında (Shield vb.) işe yarar; TV'nin kendi uygulamasında gerekmez",
-                    trailing = { IosSwitch(matchFrameRate, onMatchFrameRate) },
-                    onClick = { onMatchFrameRate(!matchFrameRate) },
+                    checked = matchFrameRate, onChecked = onMatchFrameRate,
                 )
             }
             ListRow(
                 "Teknik bilgileri göster",
                 subtitle = "Çözücü, ses çıkışı, bit hızı, ekran modu",
-                trailing = { IosSwitch(showStats, onShowStats) },
-                onClick = { onShowStats(!showStats) },
+                checked = showStats, onChecked = onShowStats,
             )
             Spacer(Modifier.height(10.dp))
             Txt("Altyazı boyutu", Type.footnote, p.label2, modifier = Modifier.padding(start = 18.dp, bottom = 6.dp))
@@ -292,8 +290,7 @@ fun PlayerSettingsPanel(
                 ListRow(
                     "Sonraki bölümü otomatik oynat",
                     subtitle = "Bölüm bitince kısa bir geri sayımla başlar",
-                    trailing = { IosSwitch(autoNext, onAutoNext) },
-                    onClick = { onAutoNext(!autoNext) },
+                    checked = autoNext, onChecked = onAutoNext,
                 )
             }
             Spacer(Modifier.height(14.dp))

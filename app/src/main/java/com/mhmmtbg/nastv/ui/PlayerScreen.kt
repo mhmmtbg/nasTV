@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,6 +160,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     val repo = Services.repo
     val scope = rememberCoroutineScope()
     val settings by Services.settings.flow.collectAsState()
+    val tv = LocalIsTv.current
+    val vr = LocalIsVr.current
 
     var currentId by rememberSaveable { mutableStateOf(initialId) }
     val playable: Playable? = remember(currentId) { repo.findPlayable(currentId) }
@@ -192,6 +195,8 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     val stats = remember { com.mhmmtbg.nastv.player.PlaybackStats() }
     var resumeFrom by remember { mutableLongStateOf(0L) }
     var message by remember { mutableStateOf<String?>(null) }
+    var playError by remember { mutableStateOf<String?>(null) }
+    var retried by remember { mutableStateOf(false) }
     var hud by remember { mutableStateOf<Triple<ImageVector, String, Float?>?>(null) }
     var seekPreview by remember { mutableStateOf<Long?>(null) }
     var tapFlash by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
@@ -201,13 +206,10 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     var extSubs by remember { mutableStateOf<List<PreparedSub>>(emptyList()) }
     var activeExt by remember { mutableStateOf<PreparedSub?>(null) }
     var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }
-    var subText by remember { mutableStateOf<String?>(null) }
     var prefs by remember(currentId) { mutableStateOf(repo.itemPrefs(currentId)) }
 
     fun touch() { lastTouch = System.currentTimeMillis() }
 
-    val tv = LocalIsTv.current
-    val vr = LocalIsVr.current
     val rootFocus = remember { FocusRequester() }
     val resumeFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -230,7 +232,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     fun activateExternal(ps: PreparedSub?, remember: Boolean = true) {
         activeExt = ps
         if (ps == null) {
-            cues = emptyList(); subText = null
+            cues = emptyList()
             return
         }
         disableEmbeddedText()
@@ -248,6 +250,18 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             val pick = list.firstOrNull { it.label == prefs.subFile } ?: list.firstOrNull { it.lang == "tr" }
             if (pick != null) activateExternal(pick, remember = false)
         }
+    }
+
+    // Uygulamadan çıkılınca (ana ekran, TV'yi kapatma) film arkada oynamaya devam etmesin
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { exo.pause(); saveNow() }
+
+    // Kumanda/kulaklık medya tuşları ve sistemin "şu an oynatılıyor" bilgisi
+    DisposableEffect(exo) {
+        val session = runCatching {
+            androidx.media3.session.MediaSession.Builder(context, exo).setId("nastv-" + System.nanoTime()).build()
+        }.getOrNull()
+        repo.playbackActive = true
+        onDispose { session?.release() }
     }
 
     // Tam ekran, yatay, ekran açık, sinema ses ayarı (Atmos/passthrough için)
@@ -272,6 +286,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         onDispose {
             saveNow()
             exo.release()
+            repo.playbackActive = false
             activity?.let { runCatching { com.mhmmtbg.nastv.player.DisplayMatch.reset(it) } }
             ctrl?.show(WindowInsetsCompat.Type.systemBars())
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -285,11 +300,14 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     // Dosyayı yükle + harici altyazı + otomatik Türkçe altyazı
     LaunchedEffect(currentId) {
         val p = playable ?: return@LaunchedEffect
-        activeExt = null; cues = emptyList(); subText = null
+        activeExt = null; cues = emptyList()
         badges = p.movie?.tags ?: p.episode?.tags ?: emptyList()
         val prog = repo.progress.value[p.id]
         val start = if (prog != null && prog.inProgress) prog.position else 0L
         resumeFrom = start
+        playError = null; retried = false
+        // TV'de "Baştan başla" hemen seçili gelsin diye kontroller kapalı başlar
+        if (tv && start > 0) controls = false
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         postPlay = null; countdown = null
@@ -327,7 +345,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
     // Konum, otomatik gizleme, ilerleme kaydı
     LaunchedEffect(currentId) {
-        var tick = 0
+        var lastSave = System.currentTimeMillis()
         while (isActive) {
             // Kontroller kapalıyken ekranda konumu gösteren bir şey yok; saniyede bir güncellemek yeterli
             delay(if (controls || scrubAt != null) 250 else 1_000)
@@ -336,7 +354,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             if (controls && playing && !showTracks && !showSync && !showSettings && !showSearch && sliderDrag == null && scrubAt == null &&
                 System.currentTimeMillis() - lastTouch > 3_500
             ) controls = false
-            if (++tick % 20 == 0 && exo.isPlaying) saveNow()
+            if (exo.isPlaying && System.currentTimeMillis() - lastSave > 20_000) { saveNow(); lastSave = System.currentTimeMillis() }
         }
     }
 
@@ -345,15 +363,6 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         while (isActive && showStats) {
             statLines = stats.lines(exo, activity?.let { com.mhmmtbg.nastv.player.DisplayMatch.describe(it) })
             delay(1_000)
-        }
-    }
-
-    // Harici altyazıyı oynatma konumuna göre çiz
-    LaunchedEffect(cues, prefs.subDelayMs, prefs.subRatio) {
-        while (isActive) {
-            subText = if (cues.isEmpty()) null
-            else SubtitleCues.textAt(cues, exo.currentPosition, prefs.subDelayMs, prefs.subRatio)
-            delay(40)
         }
     }
 
@@ -401,6 +410,7 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                if (playbackState == Player.STATE_READY) { playError = null; retried = false }
                 if (playbackState == Player.STATE_ENDED) onEnded.value()
             }
 
@@ -428,7 +438,16 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
 
             override fun onPlayerError(error: PlaybackException) {
                 buffering = false
-                message = "Oynatma hatası: ${error.errorCodeName}" + (error.cause?.message?.let { " – $it" } ?: "")
+                val io = error.errorCode in 2000..2999
+                if (io && !retried) {
+                    // NAS uykudan uyanıyor ya da Wi-Fi anlık kesildi: kaldığı yerden bir kez kendiliğinden dene
+                    retried = true
+                    message = "Bağlantı koptu, yeniden deneniyor…"
+                    scope.launch { delay(2_000); exo.prepare(); exo.play() }
+                    return
+                }
+                playError = if (io) "NAS'taki dosyaya ulaşılamıyor. NAS açık mı, aynı ağda mısın?"
+                else "Bu dosya oynatılamadı (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')})."
             }
         }
         exo.addListener(l)
@@ -448,8 +467,13 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
     // TV: kontroller açıkken Geri tuşu önce onları kapatır
     val panelOpen = showTracks || showSync || showSearch || showSettings
     val nextEp = remember(currentId) { repo.nextEpisode(currentId) }
-    val upNextVisible = nextEp != null && postPlay == null && !upNextDismissed && duration > 120_000 &&
-        (duration - position) in 1..25_000 && !panelOpen
+    // Yalnızca sonuç değişince yeniden çizim olur, konum her ilerlediğinde değil
+    val upNextVisible by remember(currentId, nextEp) {
+        derivedStateOf {
+            nextEp != null && postPlay == null && !upNextDismissed && duration > 120_000 && (duration - position) in 1..25_000 &&
+                !(showTracks || showSync || showSearch || showSettings)
+        }
+    }
     BackHandler(enabled = tv && controls && !panelOpen) { controls = false }
     val resumeVisible = resumeFrom > 0 && !controls
     LaunchedEffect(controls, tv, panelOpen, upNextVisible, postPlay, resumeVisible) {
@@ -480,11 +504,17 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                     Key.MediaPause -> { exo.pause(); controls = true; true }
                     Key.MediaFastForward -> { seekBy(30_000); tapFlash = true to System.nanoTime(); true }
                     Key.MediaRewind -> { seekBy(-30_000); tapFlash = false to System.nanoTime(); true }
+                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight ->
+                        if (resumeVisible) { resumeFrom = 0; controls = true; true }
+                        else if (controls || panelOpen || postPlay != null || upNextVisible) false
+                        else when (e.key) {
+                            Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
+                            Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
+                            else -> { controls = true; true }
+                        }
                     else -> if (controls || panelOpen || postPlay != null || upNextVisible || resumeVisible) false else when (e.key) {
-                        Key.DirectionLeft -> { seekBy(-10_000); tapFlash = false to System.nanoTime(); true }
-                        Key.DirectionRight -> { seekBy(10_000); tapFlash = true to System.nanoTime(); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { togglePlay(); controls = true; true }
-                        Key.DirectionUp, Key.DirectionDown, Key.Menu -> { controls = true; true }
+                        Key.Menu -> { controls = true; true }
                         else -> false
                     }
                 }
@@ -589,21 +619,12 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 },
         )
 
-        // Harici altyazı (kontur çizgili, gölgesiz)
-        subText?.let { t ->
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 48.dp, end = if (showSync || showTracks || showSettings) 400.dp else 48.dp, bottom = if (controls) (if (tv) 150.dp else 104.dp) else 26.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val style = Type.body.copy(
-                    fontSize = (21 * subScale).sp, lineHeight = (27 * subScale).sp,
-                    fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-                )
-                Txt(t, style.copy(drawStyle = Stroke(width = 6f, join = StrokeJoin.Round)), Color.Black, align = TextAlign.Center)
-                Txt(t, style, Color.White, align = TextAlign.Center)
-            }
-        }
+        // Harici altyazı (kontur çizgili, gölgesiz); kendi içinde güncellenir
+        SubtitleLayer(
+            exo, cues, prefs.subDelayMs, prefs.subRatio, subScale, tv,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = 48.dp, end = if (panelOpen) 400.dp else 48.dp, bottom = if (controls) (if (tv) 150.dp else 104.dp) else 26.dp),
+        )
 
         // Çift dokunma geri bildirimi
         tapFlash?.let { (fwd, _) ->
@@ -641,160 +662,25 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
         }
 
         // Kontroller (boş alanlardaki dokunuşlar alttaki el hareketi katmanına geçer)
-        if (controls && tv && !panelOpen) {
-            // Üstte ve altta yumuşak karartma; ortası açık kalır
-            Box(Modifier.fillMaxWidth().height(170.dp).align(Alignment.TopCenter).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent))))
-            Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))))
-            Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 44.dp, vertical = 26.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Txt(playable?.title ?: "", Type.title2, Color.White, maxLines = 1)
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        playable?.subtitle?.let {
-                            Txt(it, Type.footnote, Color(0xFFD5D0C6), maxLines = 1)
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        badges.take(5).forEach { b ->
-                            Box(
-                                Modifier.padding(end = 6.dp).clip(R6).background(white20)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) { Txt(b, Type.caption2, Color.White, maxLines = 1) }
-                        }
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    com.mhmmtbg.nastv.ui.tv.TvClock()
-                    if (duration > 0) {
-                        val end = remember(position / 30_000, duration) {
-                            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                                .format(java.util.Date(System.currentTimeMillis() + (duration - position).coerceAtLeast(0)))
-                        }
-                        Txt("Bitiş $end", Type.caption, Color(0xFFD5D0C6))
-                    }
-                }
-            }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 44.dp, end = 44.dp, bottom = 18.dp)) {
-                com.mhmmtbg.nastv.ui.TvScrubber(
-                    position = position, duration = duration,
-                    onSeek = { exo.seekTo(it); touch() },
-                    onActivity = { touch() },
-                    onScrub = { scrubAt = it },
+        if (controls && !panelOpen && postPlay == null && playError == null) {
+            val c = remember(currentId) {
+                PlayerActions(
+                    seekBy = { seekBy(it); touch() }, seekTo = { exo.seekTo(it); touch() }, toggle = { togglePlay(); touch() },
+                    touch = { touch() }, tracks = { showTracks = true; touch() }, sync = { showSync = true; touch() },
+                    settings = { showSettings = true; touch() },
+                    zoom = { zoom = !zoom; touch(); if (!tv) message = if (zoom) "Ekranı doldur" else "Tüm görüntü" },
+                    prev = repo.previousEpisode(currentId)?.let { p -> { saveNow(); currentId = p.id } },
+                    next = repo.nextEpisode(currentId)?.let { n -> { saveNow(); currentId = n.id } },
+                    back = onBack,
                 )
-                Row {
-                    Txt(fmtTime(scrubAt ?: position), Type.footnote, Color.White)
-                    Spacer(Modifier.weight(1f))
-                    Txt("−" + fmtTime((duration - (scrubAt ?: position)).coerceAtLeast(0)), Type.footnote, Color.White)
-                }
-                Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth()) {
-                    // Solda sarma, ortada önceki/oynat/sonraki, sağda altyazı ve ayarlar
-                    Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.Top) {
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Rewind, "10 sn geri") { seekBy(-10_000); touch() }
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Forward, "10 sn ileri") { seekBy(10_000); touch() }
-                    }
-                    Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Top) {
-                        val prevEp = remember(currentId) { repo.previousEpisode(currentId) }
-                        val nextOne = remember(currentId) { repo.nextEpisode(currentId) }
-                        if (playable?.isEpisode == true) {
-                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Previous, "Önceki bölüm", enabled = prevEp != null) {
-                                prevEp?.let { saveNow(); currentId = it.id }
-                            }
-                        }
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(
-                            if (playing) Ico.Pause else Ico.Play, if (playing) "Duraklat" else "Oynat",
-                            Modifier.focusRequester(playFocus), big = true,
-                        ) { togglePlay(); touch() }
-                        if (playable?.isEpisode == true) {
-                            com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Next, "Sonraki bölüm", enabled = nextOne != null) {
-                                nextOne?.let { saveNow(); currentId = it.id }
-                            }
-                        }
-                    }
-                    Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.Top) {
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Captions, "Altyazı ve ses", active = activeExt != null) { showTracks = true; touch() }
-                        if (activeExt != null) com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Clock, "Zamanlama") { showSync = true; touch() }
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(if (zoom) Ico.Shrink else Ico.Expand, if (zoom) "Tüm görüntü" else "Doldur") { zoom = !zoom; touch() }
-                        com.mhmmtbg.nastv.ui.PlayerIconButton(Ico.Gear, "Ayarlar") { showSettings = true; touch() }
-                    }
-                }
             }
+            val st = PlayerUi(playable?.title ?: "", playable?.subtitle, badges, playable?.isEpisode == true, playing, zoom, activeExt != null)
+            if (tv) TvControls(st, c, { position }, { duration }, playFocus) { scrubAt = it }
+            else TouchControls(st, c, { seekPreview ?: position }, { duration }, dragging = { sliderDrag = it; seekPreview = it?.let { f -> (f * duration).toLong() }; touch() })
         }
 
-        if (controls && !tv && !panelOpen) {
-            Box(Modifier.fillMaxSize().background(Color(0x59000000)))
-            Row(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RoundIconButton(Ico.Back, tint = Color.White, bg = white20) { onBack() }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Txt(playable?.title ?: "", Type.title3.copy(fontFamily = Serif), Color.White, maxLines = 1)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        playable?.subtitle?.let {
-                            Txt(it, Type.footnote, Color(0xFFD5D0C6), maxLines = 1)
-                            if (badges.isNotEmpty()) Spacer(Modifier.width(10.dp))
-                        }
-                        badges.take(5).forEach { b ->
-                            Box(
-                                Modifier.padding(end = 6.dp).clip(R6).background(white20)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) { Txt(b, Type.caption2, Color.White, maxLines = 1) }
-                        }
-                    }
-                }
-                if (activeExt != null) {
-                    RoundIconButton(Ico.Clock, tint = Color.White, bg = white20) { showSync = true; touch() }
-                    Spacer(Modifier.width(10.dp))
-                }
-                RoundIconButton(Ico.Captions, tint = Color.White, bg = white20) { showTracks = true; touch() }
-                Spacer(Modifier.width(10.dp))
-                RoundIconButton(Ico.Gear, tint = Color.White, bg = white20) { showSettings = true; touch() }
-                Spacer(Modifier.width(10.dp))
-                RoundIconButton(if (zoom) Ico.Shrink else Ico.Expand, tint = Color.White, bg = white20) {
-                    zoom = !zoom; touch()
-                    message = if (zoom) "Ekranı doldur" else "Tüm görüntü"
-                }
-                if (playable?.isEpisode == true && repo.nextEpisode(currentId) != null) {
-                    Spacer(Modifier.width(10.dp))
-                    RoundIconButton(Ico.Next, tint = Color.White, bg = white20) {
-                        saveNow()
-                        repo.nextEpisode(currentId)?.let { currentId = it.id }
-                    }
-                }
-            }
-            Row(
-                Modifier.align(Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(44.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RoundIconButton(Ico.Rewind, tint = Color.White, bg = white15, size = 54.dp) { seekBy(-10_000); touch() }
-                RoundIconButton(if (playing) Ico.Pause else Ico.Play, tint = Color.Black, bg = Color.White, size = 74.dp) {
-                    if (exo.isPlaying) exo.pause() else exo.play(); touch()
-                }
-                RoundIconButton(Ico.Forward, tint = Color.White, bg = white15, size = 54.dp) { seekBy(10_000); touch() }
-            }
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Txt(fmtTime(seekPreview ?: position), Type.footnote, Color.White)
-                val frac = sliderDrag ?: if (duration > 0) (position.toFloat() / duration) else 0f
-                Slider(
-                    value = frac.coerceIn(0f, 1f),
-                    onValueChange = { sliderDrag = it; seekPreview = (it * duration).toLong(); touch() },
-                    onValueChangeFinished = {
-                        sliderDrag?.let { exo.seekTo((it * duration).toLong()) }
-                        sliderDrag = null; seekPreview = null
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White, activeTrackColor = Color.White,
-                        inactiveTrackColor = Color(0x55FFFFFF),
-                    ),
-                    modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
-                )
-                Txt("−" + fmtTime((duration - position).coerceAtLeast(0)), Type.footnote, Color.White)
-            }
+        playError?.let { e ->
+            PlayerErrorBox(e, onRetry = { playError = null; retried = false; exo.prepare(); exo.play() }, onBack = onBack)
         }
 
         if (resumeFrom > 0 && !(tv && controls)) {
@@ -1053,5 +939,26 @@ private fun SubtitleSyncSheet(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Harici altyazı katmanı. Yalnızca gösterilen satır değişince çizilir; oynatıcının geri kalanına dokunmaz. */
+@Composable
+private fun SubtitleLayer(exo: ExoPlayer, cues: List<Cue>, delayMs: Long, ratio: Double, scale: Float, tv: Boolean, modifier: Modifier) {
+    if (cues.isEmpty()) return
+    var text by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(cues, delayMs, ratio) {
+        while (isActive) {
+            text = SubtitleCues.textAt(cues, exo.currentPosition, delayMs, ratio)
+            delay(if (exo.isPlaying) 60 else 250)
+        }
+    }
+    val t = text ?: return
+    val size = (if (tv) 25 else 21) * scale
+    val style = Type.body.copy(fontSize = size.sp, lineHeight = (size * 1.28f).sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+    val outline = remember(style) { style.copy(drawStyle = Stroke(width = 7f, join = StrokeJoin.Round)) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Txt(t, outline, Color.Black, align = TextAlign.Center)
+        Txt(t, style, Color.White, align = TextAlign.Center)
     }
 }

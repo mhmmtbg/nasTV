@@ -137,3 +137,44 @@ class WhereToWatchTest {
         assertNull(com.mhmmtbg.nastv.net.WhereToWatch.pickNode(listOf(a), "tt9999999", 2021))
     }
 }
+
+class PresentationTest {
+    private fun cast(vararg n: String) = n.map { com.mhmmtbg.nastv.data.CastMember(it) }
+    private fun person(n: String, photo: String? = null) = com.mhmmtbg.nastv.net.Person(n, "rol", photo)
+
+    @Test fun leadActorsStayFirst() {
+        val r = com.mhmmtbg.nastv.library.CastMerge.merge(
+            cast("Marlon Brando", "Al Pacino"),
+            listOf(person("Roman Coppola", "r.jpg"), person("Vito Scotti"), person("Al Pacino", "a.jpg"), person("Sofia Coppola", "s.jpg")),
+        )
+        assertEquals(listOf("Marlon Brando", "Al Pacino", "Roman Coppola", "Sofia Coppola", "Vito Scotti"), r.map { it.name })
+        assertEquals("a.jpg", r[1].profile)
+        assertEquals("rol", r[1].character)
+    }
+
+    @Test fun encyclopediaSuffixRemoved() {
+        assertEquals("Oppenheimer", com.mhmmtbg.nastv.data.cleanTitle("Oppenheimer (film)"))
+        assertEquals("Gladyatör", com.mhmmtbg.nastv.data.cleanTitle("Gladyatör (2000 film)"))
+        assertEquals("Dark", com.mhmmtbg.nastv.data.cleanTitle("Dark (dizi)"))
+        assertEquals("Birdman (Cahilliğin Umulmayan Erdemi)", com.mhmmtbg.nastv.data.cleanTitle("Birdman (Cahilliğin Umulmayan Erdemi)"))
+    }
+
+    @Test fun fileYearWinsWhenClose() {
+        fun y(parsed: Int?, meta: Int?) = Movie(id = "x", path = "x", fileName = "x", parsedTitle = "x", parsedYear = parsed, year = meta).displayYear
+        assertEquals(2001, y(2001, 2003))
+        assertEquals(1998, y(2010, 1998))
+        assertEquals(2014, y(null, 2014))
+    }
+
+    @Test fun sameContentIgnoresScanTime() {
+        val a = LibraryData(lastScan = 1); val b = LibraryData(lastScan = 2)
+        org.junit.Assert.assertTrue(a.sameContent(b))
+    }
+
+    @Test fun focusScrollKeepsNeighbourVisible() {
+        val s = com.mhmmtbg.nastv.ui.tv.MarginScroll(50f)
+        assertEquals(0f, s.calculateScrollDistance(100f, 200f, 1000f))
+        assertEquals(-40f, s.calculateScrollDistance(10f, 200f, 1000f))
+        assertEquals(150f, s.calculateScrollDistance(900f, 200f, 1000f))
+    }
+}

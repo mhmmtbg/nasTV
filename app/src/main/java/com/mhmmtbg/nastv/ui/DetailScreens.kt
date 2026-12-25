@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.mhmmtbg.nastv.Services
 import com.mhmmtbg.nastv.data.CastMember
@@ -48,13 +50,65 @@ import com.mhmmtbg.nastv.data.Show
 import com.mhmmtbg.nastv.openGenre
 import kotlinx.coroutines.launch
 
+/** Film logosu (koyu temada) ya da başlık yazısı. */
 @Composable
-internal fun Hero(image: String?, title: String, onBack: () -> Unit) {
-    val ratio = if (LocalWide.current) 21f / 9f else 16f / 10f
-    Box(Modifier.layoutBleed(sideGutter()).fillMaxWidth().aspectRatio(ratio)) {
-        Artwork(image, title, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
-        TopBackButton(onBack)
+private fun TitleOrLogo(title: String, logo: String?, onImage: Boolean) {
+    var failed by remember(logo) { mutableStateOf(false) }
+    if (logo != null && !failed && pal.dark) {
+        coil.compose.AsyncImage(
+            logo, title, contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.BottomStart,
+            onError = { failed = true }, modifier = Modifier.height(if (onImage) 72.dp else 92.dp).widthIn(max = 300.dp),
+        )
+    } else Txt(title, if (LocalWide.current) Type.largeTitle else Type.title1.copy(fontSize = 30.sp, lineHeight = 35.sp), maxLines = 3)
+}
+
+/**
+ * Ayrıntı sayfasının başı. Telefonda görsel üstte, başlık görselin kaybolan alt kenarında;
+ * tablette görsel sağda, tüm bilgi ve düğmeler solda aynı bakışta.
+ */
+@Composable
+internal fun DetailHead(
+    image: String?, title: String, logo: String?, onBack: () -> Unit,
+    overview: String?, info: @Composable () -> Unit, actions: @Composable () -> Unit,
+) {
+    if (LocalWide.current) {
+        val gutter = sideGutter(1200.dp)
+        Box(Modifier.layoutBleed(gutter).fillMaxWidth()) {
+            FadedImage(
+                image, Fade.StartBottom,
+                Modifier.align(Alignment.TopEnd).fillMaxWidth(0.76f).aspectRatio(16f / 9f),
+            )
+            Column(Modifier.fillMaxWidth(0.56f).statusBarsPadding().padding(start = gutter, top = 74.dp)) {
+                Column(Modifier.padding(horizontal = 20.dp)) { TitleOrLogo(title, logo, false) }
+                Spacer(Modifier.height(12.dp))
+                info()
+                Spacer(Modifier.height(16.dp))
+                Overview(overview, 5)
+                Spacer(Modifier.height(20.dp))
+                actions()
+            }
+            TopBackButton(onBack)
+        }
+    } else Column {
+        Box(Modifier.fillMaxWidth()) {
+            FadedImage(image, Fade.Bottom, Modifier.fillMaxWidth().aspectRatio(1.18f), alignment = Alignment.Center)
+            if (image == null) Spacer(Modifier.height(190.dp))
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp)) { TitleOrLogo(title, logo, true) }
+            TopBackButton(onBack)
+        }
+        Spacer(Modifier.height(10.dp))
+        info()
+        Spacer(Modifier.height(18.dp))
+        actions()
+        Spacer(Modifier.height(18.dp))
+        Overview(overview, 5)
     }
+}
+
+/** Birincil düğme + eşit genişlikte ikincil eylemler. */
+@Composable
+internal fun ActionRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
@@ -64,11 +118,10 @@ internal fun TitleBlock(
 ) {
     val p = pal
     Column(Modifier.padding(horizontal = 20.dp)) {
-        Txt(title, Type.title1)
         if (original != null && !original.equals(title, ignoreCase = true)) {
             Txt(original, Type.subhead, p.label2, maxLines = 1)
+            Spacer(Modifier.height(6.dp))
         }
-        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             val parts = listOfNotNull(year?.toString(), runtime, extra)
             Txt(parts.joinToString("  ·  "), Type.footnote, p.label2, maxLines = 1)
@@ -124,13 +177,14 @@ internal fun GenreChips(genres: List<String>, onClick: (String) -> Unit) {
 }
 
 @Composable
-internal fun Overview(text: String?) {
+internal fun Overview(text: String?, lines: Int = 5) {
     val p = pal
     var open by remember { mutableStateOf(false) }
+    var cut by remember { mutableStateOf(false) }
     if (text.isNullOrBlank()) return
     Column(Modifier.padding(horizontal = 20.dp).tap { open = !open }) {
-        Txt(text, Type.callout, p.label, maxLines = if (open) Int.MAX_VALUE else 5)
-        if (!open && text.length > 260) Txt("Devamı", Type.subhead, p.accent, modifier = Modifier.padding(top = 4.dp))
+        Txt(text, Type.callout, p.label, maxLines = if (open) Int.MAX_VALUE else lines, onOverflow = { if (!open) cut = it })
+        if (!open && cut) Txt("Devamı", Type.subhead, p.accent, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -201,20 +255,23 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
         contentPadding = PaddingValues(
-            start = sideGutter(), end = sideGutter(),
+            start = sideGutter(1200.dp), end = sideGutter(1200.dp),
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item { Hero(m.backdrop ?: m.poster, m.displayTitle) { nav.popBackStack() } }
         item {
+            DetailHead(
+                m.backdrop ?: m.poster, m.displayTitle, m.logo, { nav.popBackStack() },
+                m.overview ?: if (!m.metaTried) "Bilgiler taramadan sonra indirilecek." else null,
+                info = {
             TitleBlock(
                 m.displayTitle, m.originalTitle, m.displayYear, fmtRuntime(m.runtime), m.rating, null, m.tags,
                 ratings = m.ratings.ifEmpty { m.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
                 media = m.media, subNote = if (hasTr) "Türkçe (harici)" else null, showMedia = true,
             )
-        }
-        item {
+                },
+            ) {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Pill(
                     if (resumable) "Devam et · ${fmtTime(pr!!.position)}" else "Oynat",
@@ -226,18 +283,18 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
                     Spacer(Modifier.height(4.dp))
                     Txt(fmtRemaining(pr.duration - pr.position), Type.caption, p.label2)
                 }
-                Spacer(Modifier.height(18.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    if (resumable) ActionTile(Ico.Refresh, "Baştan") {
+                Spacer(Modifier.height(12.dp))
+                ActionRow {
+                    if (resumable) ActionTile(Ico.Refresh, "Baştan", modifier = Modifier.weight(1f)) {
                         repo.clearProgress(m.id); nav.navigate("player/${m.id}")
                     }
-                    ActionTile(Ico.Captions, if (hasTr) "Altyazı ✓" else "Altyazı", active = hasTr) { showSubs = true }
-                    ActionTile(Ico.CircleCheck, if (pr?.watched == true) "İzlendi" else "İzlemedim", active = pr?.watched == true) {
+                    ActionTile(Ico.Captions, if (hasTr) "Altyazı ✓" else "Altyazı", active = hasTr, modifier = Modifier.weight(1f)) { showSubs = true }
+                    ActionTile(Ico.CircleCheck, if (pr?.watched == true) "İzlendi" else "İzledim", active = pr?.watched == true, modifier = Modifier.weight(1f)) {
                         repo.setWatched(m.id, pr?.watched != true)
                     }
-                    ActionTile(Ico.Pencil, "Eşleştir") { showMatch = true }
+                    ActionTile(Ico.Pencil, "Eşleştir", modifier = Modifier.weight(1f)) { showMatch = true }
                     m.trailer?.let { t ->
-                        ActionTile(Ico.Film, "Fragman") {
+                        ActionTile(Ico.Film, "Fragman", modifier = Modifier.weight(1f)) {
                             runCatching {
                                 context.startActivity(
                                     android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$t"))
@@ -247,15 +304,15 @@ fun MovieDetailScreen(nav: NavHostController, id: String) {
                     }
                 }
             }
+            }
         }
         item { GenreChips(m.genres) { nav.openGenre(true, it) } }
-        item { Overview(m.overview ?: if (!m.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
         item { CastShelf(m.cast, m.director) }
         item {
             val similar = remember(lib.movies, m.id) { repo.similarMovies(lib.movies, m) }
             if (similar.isNotEmpty()) Shelf("Benzer filmler") {
                 items(similar, key = { it.id }) { o ->
-                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, progress[o.id]?.watched == true, width = 110.dp) {
+                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, progress[o.id]?.watched == true, width = if (LocalWide.current) 138.dp else 114.dp) {
                         nav.navigate("movie/${o.id}")
                     }
                 }
@@ -319,6 +376,7 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
     if (s == null) {
         NotFound(nav); return
     }
+    val wide = LocalWide.current
     val seasons = remember(s) { s.episodes.map { it.season }.distinct().sorted() }
     val upNext = remember(s, progress) { repo.upNext(s, progress) }
     var selSeason by rememberSaveable(id) { mutableStateOf(upNext?.season ?: seasons.firstOrNull() ?: 1) }
@@ -336,21 +394,24 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
     LazyColumn(
         Modifier.fillMaxSize().background(p.bg),
         contentPadding = PaddingValues(
-            start = sideGutter(), end = sideGutter(),
+            start = sideGutter(1200.dp), end = sideGutter(1200.dp),
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item { Hero(s.backdrop ?: s.poster, s.displayTitle) { nav.popBackStack() } }
         item {
+            DetailHead(
+                s.backdrop ?: s.poster, s.displayTitle, s.logo, { nav.popBackStack() },
+                s.overview ?: if (!s.metaTried) "Bilgiler taramadan sonra indirilecek." else null,
+                info = {
             TitleBlock(
                 s.displayTitle, s.originalTitle, s.displayYear, null, s.rating,
                 "${seasons.size} sezon" + if (seen > 0) " · $seen/${s.episodes.size} izlendi" else "",
                 ratings = s.ratings.ifEmpty { s.rating?.let { mapOf("imdb" to (fmtRating(it) ?: "")) } ?: emptyMap() },
                 media = upNext?.media, tags = upNext?.tags ?: emptyList(), showMedia = upNext != null,
             )
-        }
-        item {
+                },
+            ) {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 if (upNext != null) {
                     val upPr = progress[upNext.id]
@@ -361,40 +422,41 @@ fun ShowDetailScreen(nav: NavHostController, id: String) {
                     Spacer(Modifier.height(6.dp))
                     Txt(upNext.displayTitle, Type.footnote, p.label2, maxLines = 1, modifier = Modifier.padding(horizontal = 4.dp))
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Spacer(Modifier.height(12.dp))
+                ActionRow {
                     val allSeen = s.episodes.isNotEmpty() && seen == s.episodes.size
-                    ActionTile(Ico.CircleCheck, if (allSeen) "Hepsi izlendi" else "Sezonu izledim", active = allSeen) {
+                    ActionTile(Ico.CircleCheck, if (allSeen) "Hepsi izlendi" else "Sezonu izledim", active = allSeen, modifier = Modifier.weight(1f)) {
                         val target = eps.any { progress[it.id]?.watched != true }
-                        eps.forEach { repo.setWatched(it.id, target) }
+                        repo.setWatched(eps.map { it.id }, target)
                     }
-                    ActionTile(Ico.Pencil, "Eşleştir") { showMatch = true }
+                    ActionTile(Ico.Pencil, "Eşleştir", modifier = Modifier.weight(1f)) { showMatch = true }
                 }
+            }
             }
         }
         item { GenreChips(s.genres) { nav.openGenre(false, it) } }
-        item { Overview(s.overview ?: if (!s.metaTried) "Bilgiler taramadan sonra indirilecek." else null) }
         item {
             ChipRow(seasons.map { if (it == 0) "Özel" else "Sezon $it" }, seasons.indexOf(selSeason).coerceAtLeast(0)) {
                 selSeason = seasons[it]
             }
         }
-        items(eps, key = { it.id }) { e ->
-            EpisodeRow(
+        // Tablette bölümler iki sütun
+        items(eps.chunked(if (wide) 2 else 1), key = { it.first().id }) { pair -> Row(Modifier.fillMaxWidth()) { pair.forEach { e ->
+            Box(Modifier.weight(1f)) { EpisodeRow(
                 e = e,
                 fraction = progress[e.id]?.takeIf { it.inProgress }?.fraction,
                 watched = progress[e.id]?.watched == true,
                 onPlay = { nav.navigate("player/${e.id}") },
                 onToggleWatched = { repo.setWatched(e.id, progress[e.id]?.watched != true) },
                 onSubs = { subsFor = e.id },
-            )
-        }
+            ) }
+        }; if (wide && pair.size == 1) Spacer(Modifier.weight(1f)) } }
         item { CastShelf(s.cast, null) }
         item {
             val similar = remember(lib.shows, s.id) { repo.similarShows(lib.shows, s) }
             if (similar.isNotEmpty()) Shelf("Benzer diziler") {
                 items(similar, key = { it.id }) { o ->
-                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, false, width = 110.dp) { nav.navigate("show/${o.id}") }
+                    PosterTile(o.displayTitle, o.displayYear?.toString(), o.poster, null, false, width = if (LocalWide.current) 138.dp else 114.dp) { nav.navigate("show/${o.id}") }
                 }
             }
         }

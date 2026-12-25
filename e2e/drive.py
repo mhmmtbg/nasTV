@@ -57,27 +57,33 @@ def wait_scan(limit=420):
 def gfx(n): 
     o = sh('dumpsys', 'gfxinfo', PKG); print(n, [l.strip() for l in o.splitlines() if re.search(r'Total frames|Janky frames:|50th|90th|95th', l)][:5], flush=True); sh('dumpsys', 'gfxinfo', PKG, 'reset')
 
+def tab(n):
+    """Sol menüden sekmeye git: odak menüye girince bulunulan sekmede (yeni açılışta Ana Sayfa) olmalı."""
+    start(); time.sleep(2); key('L', .5); key('D '*n, .3); key('OK'); time.sleep(3)
 def tv():
-    display(1920, 1080, 320); sh('settings', 'put', 'system', 'accelerometer_rotation', '0'); prefs('tv'); start(); time.sleep(6); shot('tv-01-home')
-    gfx('tv ac'); key('R R R', .5); time.sleep(1.5); shot('tv-02-home-sag'); key('D D', .7); time.sleep(1.5); shot('tv-03-home-asagi')
+    display(1920, 1080, 320); prefs('tv'); start(); key('D', .5); key('U'); time.sleep(4); shot('tv-01-home')
+    gfx('tv ac'); key('R R', .5); time.sleep(1.5); shot('tv-02-home-sag'); key('D D', .7); time.sleep(1.5); shot('tv-03-home-asagi')
     for _ in range(4): key('R R R R', .12)
     key('D', .4); key('U U U', .3); gfx('tv gezinme')
-    key('L '*22, .1); time.sleep(1); shot('tv-04-menu'); key('D OK', .8); time.sleep(3); shot('tv-05-filmler'); key('D D R', .6); shot('tv-06-filmler-alt')
-    key('OK'); time.sleep(5); shot('tv-07-film'); key('D', .8); time.sleep(1); shot('tv-08-film-oyuncu'); key('D D', .8); shot('tv-09-film-alt'); key('B'); time.sleep(2); shot('tv-10-geri-odak')
-    key('B'); time.sleep(1); key('L '*8, .1); key('U U U D D OK', .4); time.sleep(3); shot('tv-11-diziler'); key('OK'); time.sleep(4); shot('tv-12-dizi'); key('D D', .8); time.sleep(1); shot('tv-13-dizi-bolum')
-    key('OK'); time.sleep(8); key('D'); time.sleep(1); shot('tv-14-oynatici'); key('U', .5); key('R R R', .15); shot('tv-15-sarma'); time.sleep(3); key('D R R R R', .3); shot('tv-16-dugme'); key('OK'); time.sleep(1.5); shot('tv-17-panel'); key('B'); time.sleep(1); key('B B B'); time.sleep(2)
-    start(); time.sleep(3); key('L '*3, .2); key('D D D OK', .5); time.sleep(6); shot('tv-18-kesfet'); key('R R', .5); key('OK'); time.sleep(7); shot('tv-19-kesfet-film'); key('D', .8); time.sleep(1); shot('tv-20-kesfet-nerede'); key('B B'); time.sleep(1)
-    start(); time.sleep(2); key('L '*3, .2); key('D D D D D OK', .5); time.sleep(2); shot('tv-21-ayarlar'); key('B'); start(); time.sleep(2); key('L '*3, .2); key('D D D D OK', .5); time.sleep(2); sh('input', 'text', 'dark'); time.sleep(5); shot('tv-22-ara')
+    start(); time.sleep(2); key('R R', .4); key('L L L', .4); time.sleep(.6); shot('tv-04-menu')
+    tab(1); shot('tv-05-filmler'); key('D D R R', .5); shot('tv-06-filmler-alt')
+    key('OK'); time.sleep(5); shot('tv-07-film'); key('D', .8); time.sleep(1); shot('tv-08-film-oyuncu'); key('D D', .8); time.sleep(1); shot('tv-09-film-alt'); key('B'); time.sleep(2); shot('tv-10-geri-odak')
+    tab(2); shot('tv-11-diziler'); key('OK'); time.sleep(5); shot('tv-12-dizi'); key('D D', .8); time.sleep(1); shot('tv-13-dizi-bolum')
+    key('R', .5); key('OK'); time.sleep(9); key('D'); time.sleep(.8); shot('tv-14-oynatici'); key('U', .5); key('R R R', .15); shot('tv-15-sarma'); time.sleep(2.5); key('D', .4); key('R R', .3); shot('tv-16-dugme'); key('OK'); time.sleep(1.5); shot('tv-17-panel'); key('B', .8); key('R R OK', .3); time.sleep(1.2); shot('tv-17b-ayar')
+    key('B', .6); time.sleep(20); key('B'); key('B'); time.sleep(3); shot('tv-17c-diziye-donus'); key('OK'); time.sleep(5); shot('tv-17d-devam')
+    tab(3); time.sleep(3); shot('tv-18-kesfet'); key('R R', .5); key('OK'); time.sleep(7); shot('tv-19-kesfet-film'); key('D', .8); time.sleep(1); shot('tv-20-kesfet-nerede')
+    tab(5); shot('tv-21-ayarlar'); tab(0); shot('tv-23-home-devam')
+    tab(1); key('D D OK', .5); time.sleep(3); key('OK'); time.sleep(8); key('D'); time.sleep(.6); shot('tv-24-film-altyazi')
 def touch(tag, w, h, dpi, land=False):
     display(w, h, dpi); prefs(''); start(); time.sleep(4); shot(f'{tag}-01-home'); swipe(.55); time.sleep(1); shot(f'{tag}-02-home-alt'); swipe(.55, 2); shot(f'{tag}-03-home-son')
     tap('Filmler'); time.sleep(2); shot(f'{tag}-04-filmler'); swipe(.5, 1); gfx(tag+' filmler')
-    start(); tap('Filmler'); tap('Inception', 5) or tap('Interstellar', 5); shot(f'{tag}-05-film'); swipe(.55); shot(f'{tag}-06-film-alt'); swipe(.6, 2); shot(f'{tag}-07-film-son')
+    start(); tap('Filmler'); tap('Yıldızlararası', 5); shot(f'{tag}-05-film'); swipe(.55); shot(f'{tag}-06-film-alt'); swipe(.6, 2); shot(f'{tag}-07-film-son')
     start(); tap('Diziler'); tap('Silo', 4) or tap('Dark', 4); shot(f'{tag}-08-dizi'); swipe(.5); shot(f'{tag}-09-dizi-bolum')
-    start(); tap('Keşfet', 6); shot(f'{tag}-10-kesfet'); start(); tap('Ayarlar', 3); shot(f'{tag}-11-ayarlar')
+    start(); tap('Keşfet', 6); shot(f'{tag}-10-kesfet'); start(); tap('Ayarlar', 3); shot(f'{tag}-11-ayarlar'); start(); tap('Keşfet', 5); tap('Dune', 6); shot(f'{tag}-12-kesfet-film'); swipe(.5); shot(f'{tag}-13-kesfet-film-alt')
 def play_phone():
-    start(); tap('Filmler'); tap('Inception', 3); 
+    start(); tap('Filmler'); tap('Başlangıç', 4) or tap('Yıldızlararası', 4); 
     if tap('Oynat', 9) or tap('Devam et', 9):
-        W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici')
+        W, H = SIZE[1], SIZE[0]; sh('input', 'tap', str(W//2), str(H//2)); time.sleep(.8); shot('tel-20-oynatici'); tap('Altyazı ve ses', 1.5); shot('tel-21-panel'); key('B', 1); key('B', 1); key('B', 2); shot('tel-22-devam')
 def light():
     sh('cmd', 'uimode', 'night', 'no'); start(); time.sleep(3); shot('tel-30-acik-home'); tap('Filmler'); shot('tel-31-acik-filmler'); sh('cmd', 'uimode', 'night', 'yes')
 subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); subprocess.run(['adb', 'wait-for-device'])

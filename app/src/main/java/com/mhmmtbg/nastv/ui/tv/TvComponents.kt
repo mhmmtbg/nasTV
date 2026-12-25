@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -70,31 +71,65 @@ fun shelfAlignSpec(leadPx: Float) = object : androidx.compose.foundation.gesture
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - leadPx
 }
 
-/** Tam ekran arka plan görseli; sol ve alt kenarı zemine doğru yumuşakça kaybolur. */
+/** Odaktaki öğeyi, komşusu da görünecek kadar kenar payıyla ekrana getirir; zaten rahat görünüyorsa kaydırmaz. */
+class MarginScroll(private val marginPx: Float) : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val m = if (size + 2 * marginPx > containerSize) 0f else marginPx
+        val lead = offset - m
+        val trail = offset + size + m - containerSize
+        return when {
+            lead < 0 && trail > 0 -> 0f
+            lead < 0 -> lead
+            trail > 0 -> trail
+            else -> 0f
+        }
+    }
+}
+
+@Composable
+fun rememberMarginScroll(margin: Dp): MarginScroll {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    return remember(d, margin) { MarginScroll(with(d) { margin.toPx() }) }
+}
+
+/**
+ * Ekrandan ayrılırken odakta olan kartı hatırlar; geri dönünce odak aynı karta konur
+ * (aksi halde her dönüşte liste başına atılırdı).
+ */
+class FocusMemory(initial: String? = null) {
+    var last: String? = initial
+    var pending: String? = initial
+}
+
+val LocalFocusMemory = androidx.compose.runtime.staticCompositionLocalOf<FocusMemory?> { null }
+private val LocalShelfName = androidx.compose.runtime.staticCompositionLocalOf { "" }
+
+@Composable
+fun rememberFocusMemory(): FocusMemory = androidx.compose.runtime.saveable.rememberSaveable(
+    saver = androidx.compose.runtime.saveable.Saver<FocusMemory, String>(save = { it.last ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) }),
+) { FocusMemory() }
+
+@Composable
+private fun Modifier.remembersFocus(key: String): Modifier {
+    val m = LocalFocusMemory.current ?: return this
+    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (m.pending == key) {
+            kotlinx.coroutines.delay(60)
+            if (m.pending == key) { runCatching { fr.requestFocus() }; m.pending = null }
+        }
+    }
+    return this.focusRequester(fr).onFocusChanged { if (it.isFocused) m.last = key }
+}
+
+/** Ekranın sağına yaslı arka plan görseli; sol ve alt kenarı zemine karışır. */
 @Composable
 fun TvBackdrop(url: String?, modifier: Modifier = Modifier, widthFraction: Float = 0.74f) {
-    val bg = pal.bg
     Box(modifier.fillMaxSize()) {
-        androidx.compose.animation.Crossfade(url, label = "backdrop", modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f)) { u ->
-            if (u != null) coil.compose.AsyncImage(
-                u, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Box(
-            Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f).background(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(
-                    0f to bg, 0.35f to bg.copy(alpha = 0.72f), 0.7f to bg.copy(alpha = 0.12f), 1f to Color.Transparent,
-                ),
-            ),
-        )
-        Box(
-            Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f).background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0f to Color.Transparent, 0.55f to bg.copy(alpha = 0.35f), 1f to bg,
-                ),
-            ),
-        )
+        androidx.compose.animation.Crossfade(
+            url, label = "backdrop", animationSpec = androidx.compose.animation.core.tween(220),
+            modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(widthFraction).aspectRatio(16f / 9f),
+        ) { u -> com.mhmmtbg.nastv.ui.FadedImage(u, com.mhmmtbg.nastv.ui.Fade.StartBottom, Modifier.fillMaxSize()) }
     }
 }
 
@@ -108,7 +143,7 @@ fun TvIconButton(icon: ImageVector, label: String, modifier: Modifier = Modifier
         Box(
             modifier.size(46.dp)
                 .onFocusChange { f = it }
-                .clickable(interactionSource = src, indication = null, onClick = onClick)
+                .clickable(interactionSource = src, indication = null, onClickLabel = label, onClick = onClick)
                 .clip(RoundedCornerShape(50))
                 .background(if (f) p.label else p.fill),
             contentAlignment = Alignment.Center,
@@ -137,15 +172,16 @@ fun TvFocusCard(
     modifier: Modifier = Modifier,
     shape: Shape = R12,
     onFocusChange: (Boolean) -> Unit = {},
+    memoryKey: String? = null,
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var f by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (f) 1.07f else 1f, label = "scale")
+    val scale by animateFloatAsState(if (f) 1.06f else 1f, androidx.compose.animation.core.tween(120), label = "scale")
     val src = remember { MutableInteractionSource() }
     val accent = pal.accent
     Box(
-        modifier
+        (if (memoryKey != null) modifier.remembersFocus(LocalShelfName.current + "|" + memoryKey) else modifier)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .onFocusChange { f = it; onFocusChange(it) }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
@@ -206,7 +242,10 @@ fun Modifier.revealOnFocus(): Modifier {
 fun TvShelf(title: String, reveal: Boolean = false, content: LazyListScope.() -> Unit) {
     Column(if (reveal) Modifier.revealOnFocus() else Modifier) {
         Txt(title, TvType.shelf, modifier = Modifier.padding(start = TvPad, bottom = 2.dp))
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides MinimalScroll) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberMarginScroll(TvPad + 40.dp),
+            LocalShelfName provides title,
+        ) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = TvPad, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -234,6 +273,7 @@ fun TvPoster(
         TvFocusCard(
             modifier.fillMaxWidth().aspectRatio(2f / 3f),
             onFocusChange = { f = it; if (it) onFocus() },
+            memoryKey = title + (url ?: ""),
             onClick = onClick,
         ) {
             Artwork(url, title, Modifier.fillMaxSize(), R12)
@@ -265,6 +305,7 @@ fun TvWide(
         TvFocusCard(
             modifier.fillMaxWidth().aspectRatio(16f / 9f),
             onFocusChange = { f = it; if (it) onFocus() },
+            memoryKey = title + (url ?: ""),
             onClick = onClick,
         ) {
             Artwork(url, title, Modifier.fillMaxSize(), R12)
@@ -292,6 +333,7 @@ fun TvPersonCard(name: String, role: String?, photo: String?) {
             Modifier.width(80.dp).aspectRatio(1f),
             shape = RoundedCornerShape(50),
             onFocusChange = { f = it },
+            memoryKey = name,
             onClick = {},
         ) {
             val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }

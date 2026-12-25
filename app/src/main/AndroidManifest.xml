@@ -11,7 +11,7 @@
 
     <application
         android:name=".NasTvApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:roundIcon="@drawable/ic_launcher"

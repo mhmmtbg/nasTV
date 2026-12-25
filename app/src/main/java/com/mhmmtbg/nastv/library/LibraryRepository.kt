@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ScanState(
@@ -61,7 +63,7 @@ data class ScanState(
 )
 
 /** Bilgi şeması sürümü; artınca kayıtlı öğeler bir kez yeniden zenginleştirilir. */
-const val META_VERSION = 4
+const val META_VERSION = 5
 
 data class SyncState(
     val lastSync: Long = 0,
@@ -120,6 +122,10 @@ class LibraryRepository(
     private val progSerializer = MapSerializer(String.serializer(), Progress.serializer())
     private val itemsSerializer = MapSerializer(String.serializer(), ItemPrefs.serializer())
 
+    private val _loaded = MutableStateFlow(false)
+    /** Cihazdaki önbellek okundu mu; okunmadan "kütüphane boş" denmesin. */
+    val loaded: StateFlow<Boolean> = _loaded
+
     private val loadJob: Job = scope.launch(Dispatchers.IO) {
         run {
             runCatching {
@@ -132,10 +138,11 @@ class LibraryRepository(
                 if (itemsFile.exists()) _items.value = LenientJson.decodeFromString(itemsSerializer, itemsFile.readText())
             }
         }
+        _loaded.value = true
     }
 
     init {
-        settings.onSharedChanged = { schedulePush() }
+        settings.onSharedChanged = { nasDirty += Part.SETTINGS; schedulePush() }
     }
 
     // ---------- Görünürlük ----------
@@ -165,18 +172,33 @@ class LibraryRepository(
         }
     }
 
+    /** Yalnızca değişen dosyalar yazılır: film izlerken koca kütüphane dosyası tekrar tekrar yazılmasın. */
+    private enum class Part(val file: String) { LIBRARY("library.json"), PROGRESS("progress.json"), ITEMS("items.json"), SETTINGS("settings.json") }
+
+    private val localDirty = ConcurrentHashMap.newKeySet<Part>()
+    private val nasDirty = ConcurrentHashMap.newKeySet<Part>()
+
+    private fun encode(part: Part): String = when (part) {
+        Part.LIBRARY -> LenientJson.encodeToString(LibraryData.serializer(), _library.value)
+        Part.PROGRESS -> LenientJson.encodeToString(progSerializer, _progress.value)
+        Part.ITEMS -> LenientJson.encodeToString(itemsSerializer, _items.value)
+        Part.SETTINGS -> LenientJson.encodeToString(SharedPrefs.serializer(), settings.current.toShared())
+    }
+
     private suspend fun saveLocal() = withContext(Dispatchers.IO) {
         saveMutex.withLock {
-            writeAtomic(libFile, LenientJson.encodeToString(LibraryData.serializer(), _library.value))
-            writeAtomic(progFile, LenientJson.encodeToString(progSerializer, _progress.value))
-            writeAtomic(itemsFile, LenientJson.encodeToString(itemsSerializer, _items.value))
+            for ((part, f) in listOf(Part.LIBRARY to libFile, Part.PROGRESS to progFile, Part.ITEMS to itemsFile)) {
+                if (localDirty.remove(part)) runCatching { writeAtomic(f, encode(part)) }.onFailure { localDirty += part }
+            }
         }
     }
 
-    /** Değişiklikleri cihaza hemen, NAS'a kısa bir gecikmeyle yazar. */
     private var localJob: Job? = null
 
-    private fun persist() {
+    /** Değişiklikleri cihaza hemen, NAS'a kısa bir gecikmeyle yazar. */
+    private fun persist(vararg parts: Part) {
+        localDirty += parts
+        nasDirty += parts
         localJob?.cancel()
         localJob = scope.launch {
             delay(1_500)
@@ -185,9 +207,21 @@ class LibraryRepository(
         schedulePush()
     }
 
+    /** Oynatma sürerken NAS'a yazma seyrekleşir ve tarama başlamaz; ağ ve işlemci filme kalır. */
+    @Volatile var playbackActive = false
+        set(v) {
+            field = v
+            if (!v && nasDirty.isNotEmpty()) schedulePush()
+        }
+
     // ---------- NAS senkronizasyonu ----------
 
     private fun nasDir(): String = (settings.current.basePath.trim('/') + "/.nastv").trim('/')
+
+    /** NAS'taki kütüphane dosyasının en son okuduğumuz/yazdığımız hali; aynıysa yeniden indirip çözmeyiz. */
+    private val stampFile = File(appContext.filesDir, "nas_stamp")
+
+    private fun readStamp(): String? = runCatching { stampFile.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /** NAS'taki verileri okuyup yerelle birleştirir. */
     suspend fun pullFromNas() {
@@ -200,18 +234,23 @@ class LibraryRepository(
                         runCatching { LenientJson.decodeFromString(SharedPrefs.serializer(), it) }.getOrNull()
                             ?.let { sp -> settings.applyRemote(sp) }
                     }
-                    smb.readTextOrNull("$dir/library.json")?.let {
-                        val remote = LenientJson.decodeFromString(LibraryData.serializer(), it)
-                        _library.update { l -> SyncMerge.library(l, remote) }
+                    val stamp = smb.stamp("$dir/library.json")
+                    if (stamp == null) {
+                        nasDirty += Part.LIBRARY
+                    } else if (stamp != readStamp() || _library.value.movies.isEmpty() && _library.value.shows.isEmpty()) {
+                        smb.readTextOrNull("$dir/library.json")?.let {
+                            val remote = LenientJson.decodeFromString(LibraryData.serializer(), it)
+                            val before = _library.value
+                            val merged = SyncMerge.library(before, remote)
+                            if (!merged.sameContent(before)) {
+                                _library.value = merged
+                                localDirty += Part.LIBRARY
+                            }
+                            if (!merged.sameContent(remote)) nasDirty += Part.LIBRARY
+                        }
+                        stampFile.writeText(stamp)
                     }
-                    smb.readTextOrNull("$dir/progress.json")?.let {
-                        val remote = LenientJson.decodeFromString(progSerializer, it)
-                        _progress.update { l -> SyncMerge.progress(l, remote) }
-                    }
-                    smb.readTextOrNull("$dir/items.json")?.let {
-                        val remote = LenientJson.decodeFromString(itemsSerializer, it)
-                        _items.update { l -> SyncMerge.items(l, remote) }
-                    }
+                    mergeProgressAndItems(dir)
                     _sync.value = _sync.value.copy(lastSync = System.currentTimeMillis(), error = null)
                     pulledOnce = true
                 } catch (e: Exception) {
@@ -222,7 +261,31 @@ class LibraryRepository(
         }
     }
 
+    /** Başka bir cihazın yazdığı ilerleme ve tercihleri yerelle birleştirir. */
+    private fun mergeProgressAndItems(dir: String) {
+        smb.readTextOrNull("$dir/progress.json")?.let {
+            runCatching { LenientJson.decodeFromString(progSerializer, it) }.getOrNull()?.let { r ->
+                val m = SyncMerge.progress(_progress.value, r)
+                if (m != _progress.value) { _progress.update { l -> SyncMerge.progress(l, r) }; localDirty += Part.PROGRESS }
+                if (m != r) nasDirty += Part.PROGRESS
+            }
+        }
+        smb.readTextOrNull("$dir/items.json")?.let {
+            runCatching { LenientJson.decodeFromString(itemsSerializer, it) }.getOrNull()?.let { r ->
+                val m = SyncMerge.items(_items.value, r)
+                if (m != _items.value) { _items.update { l -> SyncMerge.items(l, r) }; localDirty += Part.ITEMS }
+                if (m != r) nasDirty += Part.ITEMS
+            }
+        }
+    }
+
     private fun schedulePush() {
+        if (playbackActive) {
+            // Film oynarken en çok dakikada bir, yalnızca birkaç KB'lık ilerleme dosyası
+            if (pushJob?.isActive == true) return
+            pushJob = scope.launch(Dispatchers.IO) { delay(60_000); pushToNas() }
+            return
+        }
         pushJob?.cancel()
         pushJob = scope.launch(Dispatchers.IO) {
             delay(4_000)
@@ -230,7 +293,7 @@ class LibraryRepository(
         }
     }
 
-    /** Yereldeki verileri NAS'a yazar (önce uzaktakiyle birleştirerek). */
+    /** Yerelde değişenleri NAS'a yazar (önce uzaktakiyle birleştirerek). */
     suspend fun pushToNas() {
         withContext(Dispatchers.IO) {
             if (!settings.current.configured) return@withContext
@@ -238,27 +301,29 @@ class LibraryRepository(
             if (!pulledOnce) pullFromNas()
             if (!pulledOnce) return@withContext
             nasMutex.withLock {
+                if (nasDirty.isEmpty()) return@withLock
                 val dir = nasDir()
                 try {
                     smb.ensureDir(dir)
-                    // Başka bir cihazın yazdığı ilerlemeyi ezmemek için önce birleştir
-                    smb.readTextOrNull("$dir/progress.json")?.let {
-                        runCatching { LenientJson.decodeFromString(progSerializer, it) }.getOrNull()
-                            ?.let { r -> _progress.update { l -> SyncMerge.progress(l, r) } }
+                    if (Part.PROGRESS in nasDirty || Part.ITEMS in nasDirty) mergeProgressAndItems(dir)
+                    for (part in Part.entries) {
+                        // Kütüphane dosyası büyük; film oynarken bekletilir
+                        if (part == Part.LIBRARY && playbackActive) continue
+                        if (!nasDirty.remove(part)) continue
+                        try {
+                            smb.writeTextAtomic("$dir/${part.file}", encode(part))
+                        } catch (e: Exception) {
+                            nasDirty += part
+                            throw e
+                        }
+                        if (part == Part.LIBRARY) smb.stamp("$dir/library.json")?.let { stampFile.writeText(it) }
                     }
-                    smb.readTextOrNull("$dir/items.json")?.let {
-                        runCatching { LenientJson.decodeFromString(itemsSerializer, it) }.getOrNull()
-                            ?.let { r -> _items.update { l -> SyncMerge.items(l, r) } }
-                    }
-                    smb.writeTextAtomic("$dir/library.json", LenientJson.encodeToString(LibraryData.serializer(), _library.value))
-                    smb.writeTextAtomic("$dir/progress.json", LenientJson.encodeToString(progSerializer, _progress.value))
-                    smb.writeTextAtomic("$dir/items.json", LenientJson.encodeToString(itemsSerializer, _items.value))
-                    smb.writeTextAtomic("$dir/settings.json", LenientJson.encodeToString(SharedPrefs.serializer(), settings.current.toShared()))
                     _sync.value = SyncState(System.currentTimeMillis(), onNas = true, error = null)
                 } catch (e: Exception) {
                     _sync.value = _sync.value.copy(onNas = false, error = "NAS'a yazılamadı: ${SmbManager.friendly(e)}")
                 }
             }
+            saveLocal()
         }
     }
 
@@ -270,13 +335,16 @@ class LibraryRepository(
             _library.value = LibraryData()
             _progress.value = emptyMap()
             _items.value = emptyMap()
+            nasDirty.clear()
+            stampFile.delete()
+            localDirty += listOf(Part.LIBRARY, Part.PROGRESS, Part.ITEMS)
             scope.launch { saveLocal() }
         }
     }
 
     /** Uygulama her açıldığında: NAS'tan çek, yeni dosyaları tara, geri yaz. */
     fun onAppStart() {
-        if (!settings.current.configured) return
+        if (!settings.current.configured || playbackActive) return
         val now = System.currentTimeMillis()
         if (now - lastStartSync < 90_000 || scanJob?.isActive == true) return
         lastStartSync = now
@@ -349,29 +417,13 @@ class LibraryRepository(
     fun hiddenItems(lib: LibraryData, s: AppSettings): Pair<List<Movie>, List<Show>> =
         lib.movies.filter { isHiddenMovie(it, s) } to lib.shows.filter { isHiddenShow(it, s) }
 
-    /** Tarama kökünün altındaki 1. ve 2. seviye klasörler ve içerdikleri video sayısı. */
-    fun folderTree(lib: LibraryData, s: AppSettings): List<Pair<String, Int>> {
-        val base = s.basePath.trim('/')
-        val counts = HashMap<String, Int>()
-        val paths = lib.movies.map { it.path } + lib.shows.flatMap { sh -> sh.episodes.map { it.path } }
-        for (p in paths) {
-            val rel = if (base.isEmpty()) p else p.removePrefix("$base/")
-            val parts = rel.split('/').dropLast(1)
-            for (depth in 1..minOf(2, parts.size)) {
-                val key = (if (base.isEmpty()) "" else "$base/") + parts.take(depth).joinToString("/")
-                counts[key] = (counts[key] ?: 0) + 1
-            }
-        }
-        return counts.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
-    }
-
     // ---------- İlerleme ----------
 
     fun saveProgress(id: String, position: Long, duration: Long) {
         if (duration <= 0) return
         val watched = position >= duration * 0.92
         _progress.update { it + (id to Progress(position, duration, System.currentTimeMillis(), watched)) }
-        persist()
+        persist(Part.PROGRESS)
     }
 
     fun setWatched(id: String, watched: Boolean) {
@@ -379,7 +431,16 @@ class LibraryRepository(
             val d = map[id]?.duration ?: 1L
             map + (id to Progress(if (watched) d else 0L, d, System.currentTimeMillis(), watched))
         }
-        persist()
+        persist(Part.PROGRESS)
+    }
+
+    /** Birden çok bölümü tek güncellemeyle işaretler. */
+    fun setWatched(ids: List<String>, watched: Boolean) {
+        val now = System.currentTimeMillis()
+        _progress.update { map ->
+            map + ids.associateWith { id -> val d = map[id]?.duration ?: 1L; Progress(if (watched) d else 0L, d, now, watched) }
+        }
+        persist(Part.PROGRESS)
     }
 
     fun clearProgress(id: String) {
@@ -387,7 +448,7 @@ class LibraryRepository(
             val d = map[id]?.duration ?: 1L
             map + (id to Progress(0L, d, System.currentTimeMillis(), false))
         }
-        persist()
+        persist(Part.PROGRESS)
     }
 
     // ---------- Öğe tercihleri (altyazı zamanlaması) ----------
@@ -396,7 +457,7 @@ class LibraryRepository(
 
     fun setItemPrefs(id: String, p: ItemPrefs) {
         _items.update { it + (id to p.copy(updatedAt = System.currentTimeMillis())) }
-        persist()
+        persist(Part.ITEMS)
     }
 
     // ---------- Altyazı kaydı ----------
@@ -414,7 +475,7 @@ class LibraryRepository(
                 },
             )
         }
-        persist()
+        persist(Part.LIBRARY)
     }
 
     // ---------- Tarama ----------
@@ -427,6 +488,20 @@ class LibraryRepository(
         }
     }
 
+    /** Tarama sürerken film başlatılırsa tarama kenara çekilir. */
+    private suspend fun awaitPlaybackEnd() { while (playbackActive) delay(2_000) }
+
+    private val unreadable = ArrayList<String>()
+
+    /** Geçici olarak okunamayan klasörlerdeki bilinen dosyalar kütüphanede kalır. */
+    private fun keepUnreadable(lib: LibraryData, found: MutableList<FoundFile>) {
+        fun lost(p: String) = unreadable.any { p.startsWith("$it/") }
+        lib.movies.filter { lost(it.path) }.forEach { found += FoundFile(it.path, it.fileName, it.size, it.addedAt, it.subs) }
+        lib.shows.forEach { sh -> sh.episodes.filter { lost(it.path) }.forEach { found += FoundFile(it.path, it.fileName, it.size, it.addedAt, it.subs) } }
+    }
+
+    private fun markLibraryChanged() { localDirty += Part.LIBRARY; nasDirty += Part.LIBRARY }
+
     private suspend fun scan(forceMeta: Boolean) {
         val s = settings.current
         if (!s.configured) {
@@ -437,12 +512,20 @@ class LibraryRepository(
         _scan.value = ScanState(true, "Klasörler taranıyor…")
         try {
             val found = ArrayList<FoundFile>()
+            unreadable.clear()
             walk(s.basePath, s, found)
             val before = _library.value
+            if (unreadable.isNotEmpty()) keepUnreadable(before, found)
             val built = build(found, before, s.basePath)
-            _library.value = built
-            saveLocal()
+            // Değişiklik yoksa ekranlar boşuna yeniden çizilmez, NAS'a da bir şey yazılmaz
+            if (!built.sameContent(before)) {
+                _library.value = built
+                markLibraryChanged()
+                saveLocal()
+            }
+            val beforeMeta = _library.value
             fetchMetadata(forceMeta)
+            if (_library.value !== beforeMeta) markLibraryChanged()
             saveLocal()
             pushToNas()
             val oldPaths = (before.movies.map { it.path } + before.shows.flatMap { sh -> sh.episodes.map { it.path } }).toSet()
@@ -453,37 +536,47 @@ class LibraryRepository(
         }
     }
 
-    private fun walk(base: String, s: AppSettings, out: MutableList<FoundFile>) {
+    /** Klasörleri katman katman, aynı anda birkaç istekle okur (NAS gecikmesi sırayla beklenmez). */
+    private suspend fun walk(base: String, s: AppSettings, out: MutableList<FoundFile>) = coroutineScope {
         val root = base.trim('/')
-        val queue = ArrayDeque<String>()
-        queue.addLast(root)
+        val gate = Semaphore(4)
+        var level = listOf(root)
         var dirs = 0
-        while (queue.isNotEmpty()) {
-            val dir = queue.removeFirst()
-            val entries = try {
-                smb.list(dir)
-            } catch (e: SmbException) {
-                if (dir == root) throw IOException("'${root.ifEmpty { "/" }}' klasörü açılamadı: ${SmbManager.friendly(e)}")
-                continue
-            }
-            dirs++
-            if (dirs % 10 == 0) _scan.value = ScanState(true, "Taranıyor… ${out.size} video, $dirs klasör")
-            val subs = entries.filter { !it.isDir && NameParser.ext(it.name) in NameParser.SUB_EXT }
-            for (e in entries) {
-                val rel = if (dir.isEmpty()) e.name else "$dir/${e.name}"
-                if (e.isDir) {
-                    if (!NameParser.skipDir(e.name) && !s.isExcluded(rel)) queue.addLast(rel)
-                } else if (NameParser.ext(e.name) in NameParser.VIDEO_EXT && !NameParser.isSample(e.name, e.size)) {
-                    val vb = e.name.substringBeforeLast('.')
-                    val side = subs.filter { it.name.startsWith("$vb.") }.map {
-                        SubFile(
-                            path = if (dir.isEmpty()) it.name else "$dir/${it.name}",
-                            lang = NameParser.subLang(vb, it.name),
-                        )
+        while (level.isNotEmpty()) {
+            awaitPlaybackEnd()
+            val listed = level.map { dir ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        try {
+                            dir to smb.list(dir)
+                        } catch (e: SmbException) {
+                            if (dir == root) throw IOException("'${root.ifEmpty { "/" }}' klasörü açılamadı: ${SmbManager.friendly(e)}", e)
+                            dir to null
+                        }
                     }
-                    out += FoundFile(rel, e.name, e.size, e.created, side)
+                }
+            }.awaitAll()
+            // Okunamayan klasördeki kayıtlar silinmiş sayılmasın
+            listed.filter { it.second == null }.forEach { unreadable += it.first }
+            dirs += level.size
+            val next = ArrayList<String>()
+            for ((dir, entries) in listed) if (entries != null) {
+                val subs = entries.filter { !it.isDir && NameParser.ext(it.name) in NameParser.SUB_EXT }
+                for (e in entries) {
+                    val rel = if (dir.isEmpty()) e.name else "$dir/${e.name}"
+                    if (e.isDir) {
+                        if (!NameParser.skipDir(e.name) && !s.isExcluded(rel)) next += rel
+                    } else if (NameParser.ext(e.name) in NameParser.VIDEO_EXT && !NameParser.isSample(e.name, e.size)) {
+                        val vb = e.name.substringBeforeLast('.')
+                        val side = subs.filter { it.name.startsWith("$vb.") }.map {
+                            SubFile(path = if (dir.isEmpty()) it.name else "$dir/${it.name}", lang = NameParser.subLang(vb, it.name))
+                        }
+                        out += FoundFile(rel, e.name, e.size, e.created, side)
+                    }
                 }
             }
+            _scan.value = ScanState(true, "Taranıyor… ${out.size} video, $dirs klasör")
+            level = next
         }
     }
 
@@ -562,7 +655,7 @@ class LibraryRepository(
         fun tick() {
             val n = done.incrementAndGet()
             if (n == total || n % 5 == 0) _scan.value = ScanState(true, "Bilgiler indiriliyor… $n / $total", n, total)
-            if (n % 25 == 0) scope.launch { saveLocal() }
+            if (n % 25 == 0) scope.launch { markLibraryChanged(); saveLocal() }
         }
         // Sonuçlar toplu halde uygulanır: her film için ayrı güncelleme tüm ekranları yeniden çizdirip
         // zayıf TV işlemcilerinde arayüzü takıltıyordu
@@ -580,6 +673,7 @@ class LibraryRepository(
         val jobs = movies.map { m ->
             launch {
                 sem.withPermit {
+                    awaitPlaybackEnd()
                     if (NameParser.isPersonal(m.fileName) || s.isExcluded(m.path)) {
                         pendingM[m.id] = m.copy(metaTried = true)
                     } else {
@@ -591,6 +685,7 @@ class LibraryRepository(
         } + shows.map { sh ->
             launch {
                 sem.withPermit {
+                    awaitPlaybackEnd()
                     runCatching { enrichShow(sh) }.onSuccess { pendingS[it.id] = it }
                     tick()
                 }
@@ -653,26 +748,6 @@ class LibraryRepository(
         return links.ifEmpty { strList(d, "cast") }.take(20).map { CastMember(it) }
     }
 
-    /** Cinemeta oyuncularına Wikidata/TVmaze fotoğraflarını ekler; Cinemeta boşsa onların listesini kullanır. */
-    private fun withPhotos(base: List<CastMember>, people: List<Person>): List<CastMember> {
-        if (people.isEmpty()) return base
-        if (base.isEmpty()) return people.take(20).map { CastMember(it.name, it.character ?: "", it.photo) }
-        val byName = people.associateBy { MetaClient.normName(it.name) }
-        val merged = base.map { c ->
-            val p = byName[MetaClient.normName(c.name)]
-            if (p == null) c else c.copy(
-                profile = c.profile ?: p.photo,
-                character = c.character.ifBlank { p.character ?: "" },
-            )
-        }
-        // Cinemeta'da adı farklı yazılmış ama fotoğraflı oyuncu çoksa onların listesini tercih et
-        val mergedPhotos = merged.count { it.profile != null }
-        val peoplePhotos = people.take(20).count { it.photo != null }
-        return if (peoplePhotos > mergedPhotos * 2 && peoplePhotos >= 4)
-            people.take(20).map { CastMember(it.name, it.character ?: "", it.photo) }
-        else merged
-    }
-
     private fun peopleOf(d: JsonObject?, extrasKey: String, linkCat: String, plain: String): List<String> {
         if (d == null) return emptyList()
         val ex = d.obj("app_extras")?.arr(extrasKey)?.objects()?.mapNotNull { it.s("name") } ?: emptyList()
@@ -686,15 +761,11 @@ class LibraryRepository(
     private fun ratingsFor(d: JsonObject?, im: com.mhmmtbg.nastv.net.ImdbInfo?, wikidata: Map<String, String>?): Map<String, String> =
         Ratings.merge(d?.s("imdbRating"), im?.rating, im?.metascore, wikidata)
 
-    /**
-     * Oyuncu listesi: Cinemeta sırası korunur, fotoğraflar IMDb'den eklenir. Hâlâ fotoğrafsız oyuncu çoksa
-     * [more] (Wikidata / TVmaze) da denenir.
-     */
+    /** Oyuncu listesi; ek kaynaklara yalnızca fotoğraf eksikse gidilir. Sıralama [CastMerge]'de. */
     private fun mergeCast(cinemeta: List<CastMember>, imdb: List<Person>, more: () -> List<Person>): List<CastMember> {
-        var cast = withPhotos(cinemeta, imdb)
-        val missing = cast.count { it.profile == null }
-        if (cast.isEmpty() || missing * 2 > cast.size) cast = withPhotos(cast, more())
-        return cast
+        val first = CastMerge.merge(cinemeta, imdb)
+        val missing = first.count { it.profile == null }
+        return if (first.size < 6 || missing * 2 > first.size) CastMerge.merge(first, more()) else first
     }
 
     /** Dosyanın teknik bilgisi (çözünürlük, HDR, ses, altyazı); bir kez okunur ve NAS'a kaydedilir. */
@@ -708,7 +779,7 @@ class LibraryRepository(
                 },
             )
         }
-        persist()
+        persist(Part.LIBRARY)
     }
 
     private fun trailerOf(d: JsonObject?): String? =
@@ -930,7 +1001,7 @@ class LibraryRepository(
         withContext(Dispatchers.IO) {
             val m = _library.value.movies.firstOrNull { it.id == id } ?: return@withContext
             replaceMovie(enrichMovie(m.copy(imdbId = imdb)))
-            persist()
+            persist(Part.LIBRARY)
         }
     }
 
@@ -938,7 +1009,7 @@ class LibraryRepository(
         withContext(Dispatchers.IO) {
             val sh = _library.value.shows.firstOrNull { it.id == id } ?: return@withContext
             replaceShow(enrichShow(sh.copy(imdbId = imdb)))
-            persist()
+            persist(Part.LIBRARY)
         }
     }
 }

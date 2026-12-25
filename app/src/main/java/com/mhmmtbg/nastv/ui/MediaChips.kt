@@ -57,13 +57,14 @@ fun MediaInfoChips(
 ) {
     val p = pal
     val chips = ArrayList<Pair<ImageVector, String>>()
-    if (media?.video != null) chips += Ico.Film to media.video
+    // Çipte öz bilgi: "4K Dolby Vision · HEVC"; profil ve kare hızı ayrıntı listesinde
+    if (media?.video != null) chips += Ico.Film to media.video.split(" · ").filter { !it.startsWith("Profil") && !it.endsWith("fps") }.joinToString(" · ")
     else if (fallbackTags.isNotEmpty()) chips += Ico.Film to fallbackTags.filter { it != "1080p" || fallbackTags.size == 1 }.joinToString(" · ")
     media?.audio?.firstOrNull()?.let { a ->
         chips += Ico.Speaker to (a + if (media.audio.size > 1) "  +${media.audio.size - 1}" else "")
     }
-    val subs = listOfNotNull(subtitleNote) + (media?.subs ?: emptyList())
-    if (subs.isNotEmpty()) chips += Ico.Captions to (subs.first() + if (subs.size > 1) "  +${subs.size - 1}" else "")
+    val subs = listOfNotNull(subtitleNote) + (media?.subs ?: emptyList()).sortedByDescending { it.startsWith("Türkçe") }
+    if (subs.isNotEmpty()) chips += Ico.Captions to ("Altyazı: " + subs.first() + if (subs.size > 1) "  +${subs.size - 1}" else "")
     if (chips.isEmpty()) return
     androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         chips.forEach { (icon, text) ->

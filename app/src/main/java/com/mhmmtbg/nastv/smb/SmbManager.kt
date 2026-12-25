@@ -107,23 +107,6 @@ class SmbManager(private val settings: SettingsStore) {
     fun openRandomAccess(rel: String, share: String? = null): SmbRandomAccessFile =
         SmbRandomAccessFile(file(rel, false, share), "r")
 
-    /** Başka bir paylaşımdaki klasörü listeler (kişisel klasörler için). */
-    fun listIn(share: String, rel: String): List<SmbEntry> = toEntries(file(rel, true, share).listFiles())
-
-    fun readAllIn(share: String?, rel: String, maxBytes: Int): ByteArray {
-        val f = file(rel, false, share)
-        if (f.length() > maxBytes) throw IOException("Dosya çok büyük: $rel")
-        return f.openInputStream().use { it.readBytes() }
-    }
-
-    fun openInputIn(share: String?, rel: String): java.io.InputStream = file(rel, false, share).openInputStream()
-
-    fun readBytesOrNull(rel: String): ByteArray? {
-        val f = file(rel, false)
-        if (!f.exists()) return null
-        return f.openInputStream().use { it.readBytes() }
-    }
-
     fun readAll(rel: String, maxBytes: Int = 8 * 1024 * 1024): ByteArray {
         val f = file(rel, false)
         if (f.length() > maxBytes) throw IOException("Dosya çok büyük: $rel")
@@ -137,6 +120,12 @@ class SmbManager(private val settings: SettingsStore) {
     fun ensureDir(rel: String) {
         val f = file(rel, true)
         if (!f.exists()) f.mkdirs()
+    }
+
+    /** Dosyanın değişip değişmediğini içeriğini indirmeden anlamak için damga; dosya yoksa null. */
+    fun stamp(rel: String): String? {
+        val f = file(rel, false)
+        return if (f.exists()) "${f.lastModified()}:${f.length()}" else null
     }
 
     /** Dosya yoksa null; bağlantı hatasında istisna fırlatır. */

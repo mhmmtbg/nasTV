@@ -73,8 +73,11 @@ data class Movie(
     val subs: List<SubFile> = emptyList(),
     val localSubs: List<SubFile> = emptyList(),
 ) {
-    val displayTitle: String get() = title ?: parsedTitle
-    val displayYear: Int? get() = year ?: parsedYear
+    val displayTitle: String get() = title?.let(::cleanTitle) ?: parsedTitle
+
+    /** Kaynaklar bazen başka ülkenin vizyon yılını verir; dosyadaki yıl yakınsa o doğrudur. */
+    val displayYear: Int?
+        get() = if (parsedYear != null && year != null && kotlin.math.abs(parsedYear - year) <= 3) parsedYear else year ?: parsedYear
 }
 
 @Serializable
@@ -132,7 +135,7 @@ data class Show(
     val metaVersion: Int = 0,
     val episodes: List<Episode> = emptyList(),
 ) {
-    val displayTitle: String get() = title ?: parsedTitle
+    val displayTitle: String get() = title?.let(::cleanTitle) ?: parsedTitle
     val displayYear: Int? get() = year ?: parsedYear
     val addedAt: Long get() = episodes.maxOfOrNull { it.addedAt } ?: 0L
 }
@@ -171,33 +174,15 @@ data class SharedPrefs(
     val updatedAt: Long = 0,
 )
 
-/** Kişisel fotoğraf ya da video (film/dizi değil). share: dosyanın bulunduğu paylaşım. */
-@Serializable
-data class PersonalItem(
-    val id: String,
-    val share: String,
-    val path: String,
-    val name: String,
-    val size: Long = 0,
-    val modified: Long = 0,
-    val taken: Long? = null,
-    val video: Boolean = false,
-    val width: Int? = null,
-    val height: Int? = null,
-    val durationMs: Long? = null,
-    val thumbKey: String? = null,
-) {
-    /** Sıralama/gruplama tarihi: çekim tarihi yoksa değiştirilme tarihi. */
-    val date: Long get() = taken ?: modified
-}
-
 @Serializable
 data class LibraryData(
     val movies: List<Movie> = emptyList(),
     val shows: List<Show> = emptyList(),
     val lastScan: Long = 0,
-    val personal: List<PersonalItem> = emptyList(),
-)
+) {
+    /** Tarama zamanı dışında aynı mı (eşitse yeniden çizim ve yazma yapılmaz). */
+    fun sameContent(o: LibraryData) = movies == o.movies && shows == o.shows
+}
 
 @Serializable
 data class Progress(
@@ -226,6 +211,11 @@ data class Playable(
     val localSubs: List<SubFile> get() = movie?.localSubs ?: episode?.localSubs ?: emptyList()
     val isEpisode: Boolean get() = episode != null
 }
+
+private val WIKI_SUFFIX = Regex("""\s*\((?:[^()]*\s)?(?:film|filmi|dizi|dizisi|film serisi|mini dizi|televizyon dizisi|anime)\)$""", RegexOption.IGNORE_CASE)
+
+/** "Oppenheimer (film)" gibi ansiklopedi ayraçlarını atar. */
+fun cleanTitle(t: String): String = if (t.endsWith(')')) t.replace(WIKI_SUFFIX, "").ifBlank { t } else t
 
 fun stableId(s: String): String {
     val d = MessageDigest.getInstance("SHA-1").digest(s.toByteArray())

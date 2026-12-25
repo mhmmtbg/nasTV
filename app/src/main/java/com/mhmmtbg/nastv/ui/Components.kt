@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,8 +88,8 @@ val LocalIsVr = androidx.compose.runtime.staticCompositionLocalOf { false }
 @Composable
 fun sideGutter(maxContent: Dp = 880.dp): Dp {
     if (!LocalWide.current) return 0.dp
-    val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 96.dp
-    return ((w - maxContent) / 2).coerceAtLeast(16.dp)
+    val w = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    return ((w - maxContent) / 2).coerceAtLeast(12.dp)
 }
 
 /**
@@ -110,6 +112,7 @@ fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val accent = pal.accent
     return this
         .onFocusChanged { focused = it.isFocused }
+        .background(if (focused) pal.label.copy(alpha = 0.08f) else Color.Transparent, R10)
         .border(if (focused) 2.5.dp else 0.dp, if (focused) accent else Color.Transparent, R10)
         .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
 }
@@ -123,10 +126,12 @@ fun Txt(
     maxLines: Int = Int.MAX_VALUE,
     align: TextAlign? = null,
     weight: FontWeight? = null,
+    onOverflow: ((Boolean) -> Unit)? = null,
 ) {
     Text(
         text, modifier = modifier, style = style, color = color, maxLines = maxLines,
         overflow = TextOverflow.Ellipsis, textAlign = align, fontWeight = weight,
+        onTextLayout = onOverflow?.let { cb -> { r -> cb(r.hasVisualOverflow) } },
     )
 }
 
@@ -232,11 +237,13 @@ fun LargeTitle(title: String, subtitle: String? = null, trailing: @Composable Ro
 }
 
 @Composable
-fun RoundIconButton(icon: ImageVector, modifier: Modifier = Modifier, tint: Color = pal.label, bg: Color = pal.fill, size: Dp = 36.dp, onClick: () -> Unit) {
+fun RoundIconButton(
+    icon: ImageVector, modifier: Modifier = Modifier, tint: Color = pal.label, bg: Color = pal.fill, size: Dp = 40.dp, label: String? = null, onClick: () -> Unit,
+) {
     Box(
-        modifier.size(size).clip(CircleShape).background(bg).tap(onClick = onClick),
+        modifier.size(size).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier).clip(CircleShape).background(bg).tap(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Glyph(icon, tint, size * 0.55f) }
+    ) { Glyph(icon, tint, size * 0.5f) }
 }
 
 @Composable
@@ -302,17 +309,17 @@ fun Pill(
     }
 }
 
-/** Simge + altında etiket (Apple TV'deki ikincil eylemler gibi). */
+/** Eşit genişlikte ikincil eylem kutusu: simge + ad. */
 @Composable
 fun ActionTile(icon: ImageVector, label: String, active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = pal
-    Column(modifier.tap(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(46.dp).clip(CircleShape).background(if (active) p.accent else p.fill),
-            contentAlignment = Alignment.Center,
-        ) { Glyph(icon, if (active) p.onAccent else p.label, 21.dp) }
+    Column(
+        modifier.clip(R12).background(p.group).tap(onClick = onClick).padding(horizontal = 6.dp, vertical = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Glyph(icon, if (active) p.accent else p.label, 22.dp)
         Spacer(Modifier.height(6.dp))
-        Txt(label, Type.caption, p.label2, maxLines = 1)
+        Txt(label, Type.caption, if (active) p.label else p.label2, maxLines = 1)
     }
 }
 
@@ -351,12 +358,13 @@ fun ChipRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
 
 /** iOS tarzı anahtar. */
 @Composable
-fun IosSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+fun IosSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)? = null) {
     val p = pal
     val track by animateColorAsState(if (checked) p.accent else p.fill2, label = "track")
     val x by animateDpAsState(if (checked) 22.dp else 2.dp, label = "thumb")
     Box(
-        Modifier.width(51.dp).height(31.dp).clip(CircleShape).background(track).tap { onChange(!checked) },
+        Modifier.width(51.dp).height(31.dp).clip(CircleShape).background(track)
+            .then(if (onChange != null) Modifier.tap { onChange(!checked) } else Modifier),
     ) {
         Box(Modifier.offset(x = x, y = 2.dp).size(27.dp).clip(CircleShape).background(Color.White))
     }
@@ -394,12 +402,16 @@ fun ListRow(
     titleColor: Color? = null,
     chevron: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
+    checked: Boolean? = null,
+    onChecked: ((Boolean) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val p = pal
+    // Anahtarlı satırda satırın tamamı dokunulabilir/odaklanabilir
+    val click = onClick ?: if (checked != null && onChecked != null) ({ onChecked(!checked) }) else null
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .then(if (onClick != null) Modifier.tap(onClick = onClick) else Modifier)
+            .then(if (click != null) Modifier.tap(onClick = click) else Modifier)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -418,6 +430,10 @@ fun ListRow(
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             trailing()
+        }
+        if (checked != null) {
+            Spacer(Modifier.width(10.dp))
+            IosSwitch(checked)
         }
         if (chevron) {
             Spacer(Modifier.width(6.dp))
@@ -545,7 +561,7 @@ fun Spinner(modifier: Modifier = Modifier, size: Dp = 20.dp) {
 fun BoxScope.TopBackButton(onBack: () -> Unit) {
     RoundIconButton(
         Ico.Back, Modifier.statusBarsPadding().padding(12.dp).align(Alignment.TopStart),
-        tint = Color.White, bg = Color(0x73000000), onClick = onBack,
+        tint = Color.White, bg = Color(0x99000000), label = "Geri", onClick = onBack,
     )
 }
 

@@ -214,7 +214,7 @@ fun SetupScreen(nav: NavHostController) {
                     }
                     Spacer(Modifier.height(20.dp))
                     Group(footer = "Kullanıcı adı olmadan, misafir erişimiyle bağlanır. Çoğu NAS'ta misafir erişimi kapalıdır.") {
-                        ListRow("Misafir olarak bağlan", icon = Ico.Person, trailing = { IosSwitch(guest) { guest = it } })
+                        ListRow("Misafir olarak bağlan", icon = Ico.Person, checked = guest, onChecked = { guest = it })
                     }
                     ErrorBox(error)
                     Spacer(Modifier.height(20.dp))

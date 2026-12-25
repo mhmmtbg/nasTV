@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -203,7 +205,11 @@ fun AppRoot() {
     if (wide && showBar) SideRail(nav, route)
     Column(Modifier.weight(1f).fillMaxHeight()) {
         Box(Modifier.weight(1f)) {
-            NavHost(nav, startDestination = "home") {
+            NavHost(
+                nav, startDestination = "home",
+                enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) },
+                exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)) },
+            ) {
                 composable("home") { HomeScreen(nav) }
                 composable(
                     "movies?genre={genre}",
@@ -230,6 +236,10 @@ fun AppRoot() {
                     PlayerScreen(it.arguments?.getString("id") ?: "", onBack = { nav.popBackStack() })
                 }
             }
+            // Kayan içerik saat ve pil simgelerinin altına karışmasın
+            if (showBar || route == "search") Box(
+                Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars).background(p.bg),
+            )
         }
         if (showBar && !wide) TabBar(nav, route)
     }

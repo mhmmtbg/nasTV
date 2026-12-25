@@ -39,7 +39,6 @@ import com.mhmmtbg.nastv.Services
 import com.mhmmtbg.nastv.library.NameParser
 import com.mhmmtbg.nastv.player.DeviceCaps
 import kotlinx.coroutines.launch
-import java.text.DateFormat
 import java.util.Date
 
 @Composable
@@ -72,7 +71,7 @@ fun SettingsScreen(nav: NavHostController) {
                 !s.configured -> null
                 sync.error != null -> sync.error
                 sync.onNas -> "Kütüphane, izleme durumu ve ayarlar NAS'taki .nastv klasöründe tutuluyor; tüm cihazların aynı veriyi görür. Son eşitleme: " +
-                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(sync.lastSync)) + "."
+                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(Date(sync.lastSync)) + "."
                 else -> "Uygulama her açıldığında NAS ile eşitlenir ve yeni eklenenleri tarar."
             },
         ) {
@@ -112,13 +111,13 @@ fun SettingsScreen(nav: NavHostController) {
             ListRow(
                 "Kişisel videoları gizle", icon = Ico.Person,
                 subtitle = "Telefon/kamera kayıtları (VID_, IMG_, PXL_ …)",
-                trailing = { IosSwitch(s.hidePersonal) { v -> store.update { it.copy(hidePersonal = v) } } },
+                checked = s.hidePersonal, onChecked = { v -> store.update { it.copy(hidePersonal = v) } },
             )
             RowDivider(52.dp)
             ListRow(
                 "Tanınmayanları gizle", icon = Ico.Info,
                 subtitle = "Film/dizi olarak eşleşmeyen videolar",
-                trailing = { IosSwitch(s.hideUnmatched) { v -> store.update { it.copy(hideUnmatched = v) } } },
+                checked = s.hideUnmatched, onChecked = { v -> store.update { it.copy(hideUnmatched = v) } },
             )
             RowDivider(52.dp)
             ListRow("Gizlenenler", icon = Ico.Circle, value = hiddenCount.toString(), chevron = true) { nav.navigate("hidden") }
@@ -131,13 +130,13 @@ fun SettingsScreen(nav: NavHostController) {
         ) {
             ListRow(
                 "Otomatik Türkçe altyazı", icon = Ico.Captions,
-                trailing = { IosSwitch(s.autoSubs) { v -> store.update { it.copy(autoSubs = v) } } },
+                checked = s.autoSubs, onChecked = { v -> store.update { it.copy(autoSubs = v) } },
             )
             RowDivider(52.dp)
             ListRow(
                 "NAS'a da kaydet", icon = Ico.Folder,
                 subtitle = "Video yanına .tr.srt olarak",
-                trailing = { IosSwitch(s.saveSubsToNas) { v -> store.update { it.copy(saveSubsToNas = v) } } },
+                checked = s.saveSubsToNas, onChecked = { v -> store.update { it.copy(saveSubsToNas = v) } },
             )
             RowDivider(52.dp)
             Column(Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)) {

@@ -24,6 +24,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +81,9 @@ fun HomeScreen(nav: NavHostController) {
     val progress by repo.progress.collectAsState()
     val scan by repo.scanState.collectAsState()
     val settings by Services.settings.flow.collectAsState()
+    val loaded by repo.loaded.collectAsState()
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(scan.running) { if (!scan.running) pulled = false }
 
     val cont = remember(lib, progress) { repo.continueWatching(lib, progress) }
     val itemsMap by repo.items.collectAsState()
@@ -117,8 +124,12 @@ fun HomeScreen(nav: NavHostController) {
         (ms.zip(ss).flatMap { listOf(it.first, it.second) } + ms.drop(ss.size) + ss.drop(ms.size)).take(6)
     }
 
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = pulled, modifier = Modifier.fillMaxSize().background(p.bg),
+        onRefresh = { if (settings.configured) { pulled = true; repo.startScan(false) } },
+    ) {
     LazyColumn(
-        Modifier.fillMaxSize().background(p.bg),
+        Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
@@ -129,11 +140,8 @@ fun HomeScreen(nav: NavHostController) {
                     subtitle = if (lib.movies.isNotEmpty() || lib.shows.isNotEmpty())
                         "Kütüphanende ${lib.movies.size} film ve ${lib.shows.size} dizi var" else "nasTV",
                 ) {
-                    RoundIconButton(Ico.Search, onClick = { nav.navigate("search") })
-                    if (settings.configured) {
-                        Spacer(Modifier.width(8.dp))
-                        RoundIconButton(Ico.Refresh, onClick = { if (!scan.running) repo.startScan(false) })
-                    }
+                    RoundIconButton(Ico.Search, size = 42.dp, label = "Ara", onClick = { nav.navigate("search") })
+                    Spacer(Modifier.width(8.dp))
                 }
                 ScanCard(scan)
             }
@@ -159,11 +167,24 @@ fun HomeScreen(nav: NavHostController) {
                     Pill("Ağda NAS ara", icon = Ico.Wifi, modifier = Modifier.fillMaxWidth()) { nav.navigate("setup") }
                 }
             }
-        } else if (lib.movies.isEmpty() && lib.shows.isEmpty() && !scan.running) {
+        } else if (loaded && lib.movies.isEmpty() && lib.shows.isEmpty() && !scan.running) {
             item {
                 EmptyState(
                     "Henüz bir şey yok", "Klasörü taramak için başlat.", Ico.Film, "Şimdi tara",
                 ) { repo.startScan(false) }
+            }
+        }
+
+        if (cont.isNotEmpty()) item {
+            Shelf("Kaldığın yerden") {
+                items(cont, key = { it.first.id }) { (pl, pr) ->
+                    WideTile(
+                        title = pl.title,
+                        subtitle = (pl.episode?.let { "${it.code} · " } ?: "") + fmtRemaining(pr.duration - pr.position),
+                        url = pl.episode?.still ?: pl.movie?.backdrop ?: pl.show?.backdrop,
+                        progress = pr.fraction, width = if (LocalWide.current) 300.dp else 272.dp,
+                    ) { nav.navigate("player/${pl.id}") }
+                }
             }
         }
 
@@ -177,19 +198,7 @@ fun HomeScreen(nav: NavHostController) {
                     pageSpacing = if (wide) 20.dp else 12.dp,
                     pageSize = if (wide) androidx.compose.foundation.pager.PageSize.Fixed(560.dp) else androidx.compose.foundation.pager.PageSize.Fill,
                 ) { i ->
-                    val f = features[i]
-                    Column(Modifier.fillMaxWidth()) {
-                        Artwork(f.image, f.title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).tap { nav.navigate(f.route) }, R16)
-                        Spacer(Modifier.height(12.dp))
-                        Txt(f.title, Type.title1, maxLines = 1)
-                        Txt(f.meta, Type.footnote, p.label2, maxLines = 1)
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val pid = f.playId
-                            if (pid != null) Pill("Oynat", icon = Ico.Play) { nav.navigate("player/$pid") }
-                            Pill("Ayrıntılar", primary = false) { nav.navigate(f.route) }
-                        }
-                    }
+                    FeatureCard(features[i], { nav.navigate(features[i].route) }) { nav.navigate("player/$it") }
                 }
                 if (features.size > 1) {
                     Spacer(Modifier.height(12.dp))
@@ -210,19 +219,6 @@ fun HomeScreen(nav: NavHostController) {
             Shelf("Listendekiler kütüphanede", "Keşfet", { nav.navigate("discover") }) {
                 items(arrived, key = { it.first.imdb }) { (e, route) ->
                     PosterTile(e.title, "Artık NAS'ta", e.poster, null, false, width = posterW) { nav.navigate(route) }
-                }
-            }
-        }
-
-        if (cont.isNotEmpty()) item {
-            Shelf("Kaldığın yerden") {
-                items(cont, key = { it.first.id }) { (pl, pr) ->
-                    WideTile(
-                        title = pl.title,
-                        subtitle = (pl.episode?.let { "${it.code} · " } ?: "") + fmtRemaining(pr.duration - pr.position),
-                        url = pl.episode?.still ?: pl.movie?.backdrop ?: pl.show?.backdrop,
-                        progress = pr.fraction,
-                    ) { nav.navigate("player/${pl.id}") }
                 }
             }
         }
@@ -281,6 +277,30 @@ fun HomeScreen(nav: NavHostController) {
                                 .padding(12.dp),
                             contentAlignment = Alignment.BottomStart,
                         ) { Txt(g, Type.headline.copy(fontFamily = Serif), maxLines = 1) }
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+/** Öne çıkan: yazı ve düğmeler görselin kendi karartılmış alt kısmında. */
+@Composable
+private fun FeatureCard(f: Feature, onOpen: () -> Unit, onPlay: (String) -> Unit) {
+    val wide = LocalWide.current
+    Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 1.12f).clip(R16).background(DarkPalette.group).tap(onClick = onOpen)) {
+        FadedImage(f.image, Fade.Bottom, Modifier.fillMaxSize(), into = DarkPalette.bg, alignment = Alignment.Center)
+        androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides DarkPalette) {
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp)) {
+                Txt(f.title, Type.title1, maxLines = 2)
+                Spacer(Modifier.height(3.dp))
+                Txt(f.meta, Type.footnote, Color(0xFFD5D0C6), maxLines = 1)
+                f.playId?.let { id ->
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill("Oynat", icon = Ico.Play) { onPlay(id) }
+                        Pill("Ayrıntılar", primary = false, onClick = onOpen)
                     }
                 }
             }

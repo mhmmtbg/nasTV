@@ -28,10 +28,12 @@ import java.util.Locale
 
 private val TR = Locale.forLanguageTag("tr")
 
+private val COMBINING = Regex("\\p{Mn}+")
+
 fun normalizeForSearch(s: String): String {
     val lower = s.lowercase(TR)
         .replace('ı', 'i').replace('ğ', 'g').replace('ü', 'u').replace('ş', 's').replace('ö', 'o').replace('ç', 'c')
-    return Normalizer.normalize(lower, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+    return Normalizer.normalize(lower, Normalizer.Form.NFD).replace(COMBINING, "")
 }
 
 @Composable
@@ -61,7 +63,7 @@ fun SearchScreen(nav: NavHostController) {
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(106.dp),
+        columns = GridCells.Adaptive(if (LocalWide.current) 138.dp else 106.dp),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
