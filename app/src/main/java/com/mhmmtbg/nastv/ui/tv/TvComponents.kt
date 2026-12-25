@@ -103,7 +103,7 @@ class FocusMemory(initial: String? = null) {
     /** Bu ekrana geri dönüldü mü (öyleyse ilk öğeye değil hatırlanan karta odaklanılır). */
     val returning = initial != null
 
-    /** Ekranda herhangi bir kart odak aldı mı. */
+    /** Hatırlanan kart ekranda bulundu mu. */
     var landed = false
 }
 
@@ -119,14 +119,19 @@ fun rememberFocusMemory(): FocusMemory = androidx.compose.runtime.saveable.remem
 private fun Modifier.remembersFocus(key: String): Modifier {
     val m = LocalFocusMemory.current ?: return this
     val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (m.pending == key) {
             m.pending = null
-            // Yerleşim bitene dek birkaç kez dene
-            repeat(6) { if (!m.landed) { kotlinx.coroutines.delay(50); runCatching { fr.requestFocus() } } }
+            m.landed = true
+            // Kapanan ekran giderken sistem odağı ilk öğeye verebiliyor; geçiş bitene dek bu kartta tut
+            repeat(8) { kotlinx.coroutines.delay(50); if (!focused) runCatching { fr.requestFocus() } }
         }
     }
-    return this.focusRequester(fr).onFocusChanged { if (it.isFocused) { m.last = key; m.landed = true } }
+    return this.focusRequester(fr).onFocusChanged {
+        focused = it.isFocused
+        if (it.isFocused) m.last = key
+    }
 }
 
 /** Ekranın sağına yaslı arka plan görseli; sol ve alt kenarı zemine karışır. */

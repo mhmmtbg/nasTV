@@ -108,24 +108,12 @@ private fun langName(code: String?): String? {
     }
 }
 
-private fun codecName(mime: String?): String? = when (mime) {
-    "audio/eac3-joc" -> "Dolby Atmos"
-    "audio/true-hd" -> "Dolby TrueHD"
-    "audio/eac3" -> "Dolby Digital+"
-    "audio/ac3" -> "Dolby Digital"
-    "audio/vnd.dts.uhd;profile=p2" -> "DTS:X"
-    "audio/vnd.dts.hd" -> "DTS-HD"
-    "audio/vnd.dts" -> "DTS"
-    null -> null
-    else -> mime.substringAfter('/').uppercase()
-}
-
 private fun describe(f: Format, type: Int): String {
     val parts = ArrayList<String>()
     f.label?.takeIf { it.isNotBlank() }?.let { parts += it }
     langName(f.language)?.let { if (parts.none { p -> p.equals(it, true) }) parts += it }
     if (type == C.TRACK_TYPE_AUDIO) {
-        codecName(f.sampleMimeType)?.let { parts += it }
+        com.mhmmtbg.nastv.player.MediaProbe.audioCodec(f, emptyList())?.let { parts += it }
         if (f.channelCount > 0) parts += when (f.channelCount) {
             1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${f.channelCount} kanal"
         }
@@ -499,7 +487,19 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { e ->
-                if (!tv || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!tv) return@onPreviewKeyEvent false
+                if (e.key == Key.Back) {
+                    // Geri tek basışta tek adım: açık panel → kontroller → oynatıcıdan çıkış
+                    if (e.type == KeyEventType.KeyUp) when {
+                        panelOpen -> { showTracks = false; showSync = false; showSearch = false; showSettings = false; touch() }
+                        postPlay != null -> { postPlay = null; onBack() }
+                        upNextVisible -> upNextDismissed = true
+                        controls && playError == null -> controls = false
+                        else -> onBack()
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 touch()
                 when (e.key) {
                     Key.MediaPlayPause -> { togglePlay(); controls = true; true }
@@ -622,13 +622,6 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
                 },
         )
 
-        // Harici altyazı (kontur çizgili, gölgesiz); kendi içinde güncellenir
-        SubtitleLayer(
-            exo, cues, prefs.subDelayMs, prefs.subRatio, subScale, tv,
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(start = 48.dp, end = if (panelOpen) 400.dp else 48.dp, bottom = if (controls) (if (tv) 150.dp else 104.dp) else 26.dp),
-        )
-
         // Çift dokunma geri bildirimi
         tapFlash?.let { (fwd, _) ->
             Box(
@@ -681,6 +674,13 @@ fun PlayerScreen(initialId: String, onBack: () -> Unit) {
             if (tv) TvControls(st, c, { position }, { duration }, playFocus) { scrubAt = it }
             else TouchControls(st, c, { seekPreview ?: position }, { duration }, dragging = { sliderDrag = it; seekPreview = it?.let { f -> (f * duration).toLong() }; touch() })
         }
+
+        // Harici altyazı (kontur çizgili, gölgesiz); kendi içinde güncellenir
+        SubtitleLayer(
+            exo, cues, prefs.subDelayMs, prefs.subRatio, subScale, tv,
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = 48.dp, end = if (panelOpen) 400.dp else 48.dp, bottom = if (controls) (if (tv) 150.dp else 104.dp) else 26.dp),
+        )
 
         playError?.let { e ->
             PlayerErrorBox(e, onRetry = { playError = null; retried = false; exo.prepare(); exo.play() }, onBack = onBack)
@@ -853,16 +853,20 @@ private fun TrackSheet(
             item { Spacer(Modifier.height(10.dp)) }
             item { Txt("SES", Type.footnote, p.label2, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp)) }
             if (audio.isEmpty()) item { Txt("Ses parçası yok", Type.body, p.label2, modifier = Modifier.padding(20.dp)) }
-            items(audio) { o -> OptionRow(o.label, o.selected) { select(C.TRACK_TYPE_AUDIO, o) } }
+            items(audio) { o -> OptionRow(o.label, o.selected, autoFocus = false) { select(C.TRACK_TYPE_AUDIO, o) } }
         }
     }
 }
 
 @Composable
-private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun OptionRow(label: String, selected: Boolean, autoFocus: Boolean = true, onClick: () -> Unit) {
     val p = pal
+    val fr = remember { FocusRequester() }
+    val tv = LocalIsTv.current
+    // TV'de panel açılınca odak etkin seçenekte başlar (yanlışlıkla kapatılmasın)
+    if (tv && selected && autoFocus) LaunchedEffect(Unit) { delay(180); runCatching { fr.requestFocus() } }
     Row(
-        Modifier.fillMaxWidth().tap(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.focusRequester(fr).fillMaxWidth().tap(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(30.dp)) {

@@ -70,10 +70,11 @@ def tv():
     key('OK'); time.sleep(5); shot('tv-07-film'); key('D', .8); time.sleep(1); shot('tv-08-film-oyuncu'); key('D D', .8); time.sleep(1); shot('tv-09-film-alt'); key('B'); time.sleep(2); shot('tv-10-geri-odak')
     tab(2); shot('tv-11-diziler'); key('OK'); time.sleep(5); shot('tv-12-dizi'); key('D D', .8); time.sleep(1); shot('tv-13-dizi-bolum')
     key('R', .5); key('OK'); time.sleep(9); key('D'); time.sleep(.8); shot('tv-14-oynatici'); key('U', .5); key('R R R', .15); shot('tv-15-sarma'); time.sleep(2.5); key('D', .4); key('R R', .3); shot('tv-16-dugme'); key('OK'); time.sleep(1.5); shot('tv-17-panel'); key('B', .8); key('R R OK', .3); time.sleep(1.2); shot('tv-17b-ayar')
-    key('B', .6); time.sleep(20); key('B'); key('B'); time.sleep(3); shot('tv-17c-diziye-donus'); key('OK'); time.sleep(5); shot('tv-17d-devam')
+    key('B', .6); time.sleep(22); key('B'); time.sleep(3); shot('tv-17c-diziye-donus'); key('OK'); time.sleep(4); shot('tv-17d-devam')
     tab(3); time.sleep(3); shot('tv-18-kesfet'); key('R R', .5); key('OK'); time.sleep(7); shot('tv-19-kesfet-film'); key('D', .8); time.sleep(1); shot('tv-20-kesfet-nerede')
+    key('B', 2); time.sleep(1); shot('tv-20b-kesfet-donus')
     tab(5); shot('tv-21-ayarlar'); tab(0); shot('tv-23-home-devam')
-    tab(1); key('D D OK', .5); time.sleep(3); key('OK'); time.sleep(8); key('D'); time.sleep(.6); shot('tv-24-film-altyazi')
+    tab(1); key('D D OK', .5); time.sleep(3); key('OK'); time.sleep(8); key('D'); time.sleep(.6); shot('tv-24-film-altyazi'); key('R R R OK', .3) ; time.sleep(1.2); shot('tv-25-zamanlama')
 def touch(tag, w, h, dpi, land=False):
     display(w, h, dpi); prefs(''); start(); time.sleep(4); shot(f'{tag}-01-home'); swipe(.55); time.sleep(1); shot(f'{tag}-02-home-alt'); swipe(.55, 2); shot(f'{tag}-03-home-son')
     tap('Filmler'); time.sleep(2); shot(f'{tag}-04-filmler'); swipe(.5, 1); gfx(tag+' filmler')

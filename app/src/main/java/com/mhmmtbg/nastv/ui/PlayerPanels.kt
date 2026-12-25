@@ -98,7 +98,7 @@ fun SidePanel(
                     Txt(title, Type.headline, p.label, modifier = Modifier.weight(1f), maxLines = 1)
                     if (!tv) RoundIconButton(Ico.Close, size = 28.dp, tint = p.label2, bg = Color(0x22FFFFFF), onClick = onDismiss)
                 }
-                content()
+                Column(Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), content = content)
             }
         }
     }
